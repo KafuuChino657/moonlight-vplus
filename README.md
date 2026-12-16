@@ -11,6 +11,15 @@
 >
 > **English Summary**: Unofficial fork maintained by **KafuuChino657 (Chino Kafuu)** under **GPLv3**, adding Xiaomi **XRing O1/O3** low-latency Codec2 tuning (`vendor.xiaomi-hyperos.codec.boost.value`, `vendor.x.vdec.idr-output-immediately.value`, `vendor.x.ext.vdec.vpp.disabled.value`, two-stage safe fallback) and the **Arm Mali Pyrowave** texel-buffer fallback fix (`KafuuChino657/pyrowave`). Built with standalone package ID **`com.limelight.vplus_mali.xring`** (**Moonlight V+ XRing**) to coexist side-by-side with upstream Moonlight V+.
 
+#### 玄戒 O3 实测解码延迟对照 / XRing O3 Decode Latency Benchmark
+
+测试条件：分辨率 `3408 × 2272`（玄戒 XRing O3 实机串流）
+
+| 串流档位 / Stream Profile | 优化前 / Before | 优化后 / After | 降幅 / Improvement |
+|---|---:|---:|---:|
+| `3408 × 2272 @ 30 FPS` | `20 ms` | **`8 ms`** | `-12 ms (-60%)` |
+| `3408 × 2272 @ 60 Hz` | `11 ms` | **`6 ms`** | `-5 ms (-45%)` |
+
 <div align="center">
   <img src="./app/src/main/res/drawable/vplus.webp" width="100" alt="Moonlight V+ Logo">
 
