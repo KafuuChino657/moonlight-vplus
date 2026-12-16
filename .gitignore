@@ -17,8 +17,15 @@ output/
 bin/
 gen/
 
-# Local configurationItem file (sdk path, etc)
+# Local configurationItem file (sdk path, etc) & signing artifacts
 local.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+signing.properties
+keystore.properties
+.deps/
 
 # Windows thumbnail db
 Thumbs.db

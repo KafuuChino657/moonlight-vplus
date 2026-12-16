@@ -1,3 +1,16 @@
+> [!NOTE]
+> **非官方魔改分支说明 / Unofficial Fork Notice (`KafuuChino657` / Chino Kafuu)**
+>
+> 本仓库是由 **KafuuChino657（Chino Kafuu）** 基于上游 [qiin2333/moonlight-vplus](https://github.com/qiin2333/moonlight-vplus) 维护的非官方魔改分支，遵循 **GPLv3** 协议开源（完整保留原仓库 [LICENSE.txt](LICENSE.txt) 与上游版权声明）。
+>
+> - **玄戒 XRing O1/O3 低延迟解码优化（#580）**：针对 `c2.xring.*.decoder` 及支持 `FEATURE_LowLatency` 的硬解组件（API 30+）下发标准低延迟参数（`KEY_LOW_LATENCY=1`、`KEY_PRIORITY=0`、`KEY_OPERATING_RATE`）；Stage 0 注入实机验证的 HyperOS 私有参数（`vendor.xiaomi-hyperos.codec.boost.value`、`vendor.x.vdec.idr-output-immediately.value`、`vendor.x.ext.vdec.vpp.disabled.value` 与高 `KEY_OPERATING_RATE`），并具备两段式安全回退机制（`EXTRA_AND_STANDARD` → `STANDARD_ONLY` → `DEFAULT_NO_LOW_LATENCY`），AVC / HEVC / AV1 独立生效互不影响。
+> - **Pyrowave Arm Mali GPU 修复**：集成 [KafuuChino657/pyrowave](https://github.com/KafuuChino657/pyrowave/tree/fix/mali-texel-buffer-fallback) 修复分支，解决 Mali GPU 线性纹理回退 Texel Buffer 时的原生崩溃问题。
+> - **独立包名双开共存**：Release 变体采用独立包名 **`com.limelight.vplus_mali.xring`**（桌面名称 **`Moonlight V+ XRing`**），所有 Provider 均使用 `${applicationId}` 隔离，可与原版 Moonlight V+ 共存安装。
+>
+> ---
+>
+> **English Summary**: Unofficial fork maintained by **KafuuChino657 (Chino Kafuu)** under **GPLv3**, adding Xiaomi **XRing O1/O3** low-latency Codec2 tuning (`vendor.xiaomi-hyperos.codec.boost.value`, `vendor.x.vdec.idr-output-immediately.value`, `vendor.x.ext.vdec.vpp.disabled.value`, two-stage safe fallback) and the **Arm Mali Pyrowave** texel-buffer fallback fix (`KafuuChino657/pyrowave`). Built with standalone package ID **`com.limelight.vplus_mali.xring`** (**Moonlight V+ XRing**) to coexist side-by-side with upstream Moonlight V+.
+
 <div align="center">
   <img src="./app/src/main/res/drawable/vplus.webp" width="100" alt="Moonlight V+ Logo">
 
@@ -142,8 +155,6 @@ Windows PowerShell 请将最后一行改为 `.\gradlew.bat :app:assembleNonRootD
 ## 许可证
 
 本项目基于 [GPL v3](LICENSE.txt) 许可证开源。
-
----
 
 <div align="center">
   <sub>觉得有用？给个 ⭐ 支持一下吧！</sub>

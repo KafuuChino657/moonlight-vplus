@@ -85,6 +85,8 @@ object MediaCodecHelper {
         // MediaTek Dimensity / MT SoCs
         "vendor.mtk.vdec.low-latency.mode",
         "vendor.mtk.vdec.decode-immediately",
+        // Xiaomi Xring O1/O3
+        "vendor.xiaomi-hyperos.codec.boost.value",
     )
 
     // ==================== Runtime State ====================
@@ -307,13 +309,19 @@ object MediaCodecHelper {
 
     // ==================== Low Latency Capability Probing ====================
 
-    private fun decoderSupportsAndroidRLowLatency(decoderInfo: MediaCodecInfo, mimeType: String): Boolean {
+    internal fun decoderSupportsAndroidRLowLatency(
+        decoderInfo: MediaCodecInfo,
+        mimeType: String,
+        logIfSupported: Boolean = true,
+    ): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 if (decoderInfo.getCapabilitiesForType(mimeType)
                         .isFeatureSupported(CodecCapabilities.FEATURE_LowLatency)
                 ) {
-                    LimeLog.info("Low latency decoding mode supported (FEATURE_LowLatency)")
+                    if (logIfSupported) {
+                        LimeLog.info("Low latency decoding mode supported (FEATURE_LowLatency)")
+                    }
                     return true
                 }
             } catch (e: Exception) {
@@ -354,7 +362,7 @@ object MediaCodecHelper {
         return false
     }
 
-    private fun decoderSupportsMaxOperatingRate(decoderName: String): Boolean {
+    internal fun decoderSupportsMaxOperatingRate(decoderName: String): Boolean {
         // Operate at maximum rate to lower latency on Qualcomm platforms.
         // Crashes on Snapdragon 765G (Adreno 620) and non-Qualcomm devices.
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
@@ -518,6 +526,13 @@ object MediaCodecHelper {
         }
     }
 
+    private fun applyXringVendorParams(videoFormat: MediaFormat) {
+        // Real Codec2 vendor keys exposed by c2.xring.*.decoder (Issue #580)
+        videoFormat.setInteger("vendor.xiaomi-hyperos.codec.boost.value", 1)
+        videoFormat.setInteger("vendor.x.vdec.idr-output-immediately.value", 1)
+        videoFormat.setInteger("vendor.x.ext.vdec.vpp.disabled.value", 1)
+    }
+
     // ==================== Main Low Latency Configuration ====================
 
     @JvmStatic
@@ -631,6 +646,11 @@ object MediaCodecHelper {
                 }
                 isDecoderInList(tegraDecoderPrefixes, decoderName) -> if (tryNumber < 4) {
                     applyTegraVendorParams(videoFormat)
+                    setNewOption = true
+                }
+                StandardLowLatencyPolicy.isXringDecoder(decoderName) -> if (tryNumber < 4) {
+                    videoFormat.setFloat(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toFloat())
+                    applyXringVendorParams(videoFormat)
                     setNewOption = true
                 }
             }
