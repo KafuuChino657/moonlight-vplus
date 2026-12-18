@@ -2476,6 +2476,11 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         val intercepting = streamInForeground && !overlayVisible
         streamAcceptsPointer = intercepting
         reconcileAbsoluteMouseLock()
+        if (!intercepting) {
+            // Overlay opened or stream left foreground: release any held stylus gesture keys
+            // while dispatchKeyEvent/onKey are suppressed by !hasLocalInputOverlay().
+            xiaomiStylusGestureHandler?.releaseAll()
+        }
         if (!intercepting && ::keyboardInputHandler.isInitialized) {
             resetVirtualKeyboardInput()
             keyboardInputHandler.releaseForwardedKeys()
@@ -2838,6 +2843,9 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             touchInputHandler.releaseMouseNavigationButtons()
             touchInputHandler.cancelThreeFingerPanZoom()
             touchInputHandler.releaseStylusMapping("input_ungrab")
+        }
+        if (!grab) {
+            xiaomiStylusGestureHandler?.releaseAll()
         }
         if (!grab && grabbedInput && ::keyboardInputHandler.isInitialized) {
             resetVirtualKeyboardInput()
@@ -4531,6 +4539,13 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
     }
 
     override fun onKey(view: View, keyCode: Int, keyEvent: KeyEvent): Boolean {
+        // Keys on the Presentation/external display window bypass Activity.dispatchKeyEvent and
+        // reach this listener; apply the same stylus gesture interception here. Main-display
+        // events already accepted in dispatchKeyEvent never reach this point, and non-matching
+        // events are idempotent no-ops.
+        if (::prefConfig.isInitialized && streamInForeground && !hasLocalInputOverlay()) {
+            if (xiaomiStylusGestureHandler?.handleKeyEvent(keyEvent) == true) return true
+        }
         if (usbForwarding?.consumes(keyEvent.device) == true) return true
         return when (keyEvent.action) {
             KeyEvent.ACTION_DOWN -> keyboardInputHandler.handleKeyDown(keyEvent)
