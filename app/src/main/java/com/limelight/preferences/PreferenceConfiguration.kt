@@ -656,6 +656,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
         copy.mouseAxisCorrection = this.mouseAxisCorrection
         copy.forceMtkMaxOperatingRate = this.forceMtkMaxOperatingRate
         copy.hevcLowLatencyMode = this.hevcLowLatencyMode
+        copy.enableCustomKeyMap = this.enableCustomKeyMap
         copy.stylusMappingMode = this.stylusMappingMode
         copy.stylusMappingMode = this.stylusMappingMode
         copy.enableDoubleClickDrag = this.enableDoubleClickDrag
