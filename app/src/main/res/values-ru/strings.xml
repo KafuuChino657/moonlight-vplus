@@ -2365,4 +2365,14 @@
     <string name="absolute_mouse_lock_summary">Мышь не вызывает жест «назад» и панель уведомлений. Ctrl+Alt+Shift+L переключает блокировку.</string>
     <string name="absolute_mouse_lock_failed">Не удалось захватить мышь. Используется системный указатель.</string>
     <string name="game_menu_external_mouse_desktop_summary">Вкл.: управление мышью более прямое. Отключите в играх с управлением камерой. Сочетание клавиш: Ctrl+Alt+Shift+M</string>
+    <string name="title_xiaomi_stylus_gesture_map">Сопоставление жестов Xiaomi Focus Pen Pro</string>
+    <string name="summary_xiaomi_stylus_gesture_map">Регистрирует HyperOS Pencil Engine во время трансляции, чтобы жесты скольжения вверх/вниз по корпусу пера передавались на хост как клавиши клавиатуры.</string>
+    <string name="title_xiaomi_stylus_slide_up_key">Клавиша скольжения вверх</string>
+    <string name="summary_xiaomi_stylus_slide_up_key">Клавиша, отправляемая на хост при скольжении вверх по корпусу пера.</string>
+    <string name="title_xiaomi_stylus_slide_down_key">Клавиша скольжения вниз</string>
+    <string name="summary_xiaomi_stylus_slide_down_key">Клавиша, отправляемая на хост при скольжении вниз по корпусу пера.</string>
+    <string name="stylus_key_current_summary">Текущая клавиша: %1$s</string>
+    <string name="stylus_key_picker_current">Текущая: %1$s</string>
+    <string name="stylus_key_picker_title_up">Выберите клавишу скольжения вверх</string>
+    <string name="stylus_key_picker_title_down">Выберите клавишу скольжения вниз</string>
 </resources>

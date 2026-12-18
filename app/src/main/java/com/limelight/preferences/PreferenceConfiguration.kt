@@ -104,6 +104,10 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
     var hardwareTouchpadPointerSpeedPercent = DEFAULT_HARDWARE_TOUCHPAD_POINTER_SPEED
     //自定义按键映射
     var enableCustomKeyMap = false
+    // 小米焦点触控笔 Pro 侧滑手势映射
+    var enableXiaomiStylusGestureMap = true
+    var xiaomiStylusSlideUpVk = DEFAULT_XIAOMI_STYLUS_SLIDE_UP_VK
+    var xiaomiStylusSlideDownVk = DEFAULT_XIAOMI_STYLUS_SLIDE_DOWN_VK
     var stylusMappingMode = StylusMappingMode.NATIVE
     var enableShizukuAccessibility = false
     //修复鼠标中键识别
@@ -657,7 +661,9 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
         copy.forceMtkMaxOperatingRate = this.forceMtkMaxOperatingRate
         copy.hevcLowLatencyMode = this.hevcLowLatencyMode
         copy.enableCustomKeyMap = this.enableCustomKeyMap
-        copy.stylusMappingMode = this.stylusMappingMode
+        copy.enableXiaomiStylusGestureMap = this.enableXiaomiStylusGestureMap
+        copy.xiaomiStylusSlideUpVk = this.xiaomiStylusSlideUpVk
+        copy.xiaomiStylusSlideDownVk = this.xiaomiStylusSlideDownVk
         copy.stylusMappingMode = this.stylusMappingMode
         copy.enableDoubleClickDrag = this.enableDoubleClickDrag
         copy.enableLocalCursorRendering = this.enableLocalCursorRendering
@@ -688,8 +694,16 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
 
     companion object {
         // ---- Private pref key constants ----
-        // ---- Stylus mapping mode ----
+        // ---- Xiaomi Focus Pen Pro stylus gesture mapping ----
+        const val XIAOMI_STYLUS_GESTURE_MAP_PREF_STRING = "checkbox_xiaomi_stylus_gesture_map"
+        const val XIAOMI_STYLUS_SLIDE_UP_VK_PREF_STRING = "stylus_slide_up_vk"
+        const val XIAOMI_STYLUS_SLIDE_DOWN_VK_PREF_STRING = "stylus_slide_down_vk"
         const val STYLUS_MAPPING_MODE_PREF_STRING = StylusMappingMode.PREF_KEY
+        const val DEFAULT_XIAOMI_STYLUS_GESTURE_MAP = true
+        const val DEFAULT_XIAOMI_STYLUS_SLIDE_UP_VK = 0x21 // VK_PRIOR / Page Up
+        const val DEFAULT_XIAOMI_STYLUS_SLIDE_DOWN_VK = 0x22 // VK_NEXT / Page Down
+        private const val MIN_STYLUS_VK = 0x01
+        private const val MAX_STYLUS_VK = 0xFE
 
         private const val ENABLE_DOUBLE_CLICK_DRAG_PREF_STRING = "pref_enable_double_click_drag"
         private const val DOUBLE_TAP_TIME_THRESHOLD_PREF_STRING = "seekbar_double_tap_time_threshold"
@@ -1386,6 +1400,8 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
 
         /** Settings owned by this reader that have no persistent row in preferences.xml. */
         internal val nonXmlResetPreferenceKeys = setOf(
+            XIAOMI_STYLUS_SLIDE_UP_VK_PREF_STRING,
+            XIAOMI_STYLUS_SLIDE_DOWN_VK_PREF_STRING,
             STYLUS_MAPPING_MODE_PREF_STRING,
             GAMEPAD_MOTION_SENSORS_ANDROID12_MIGRATION_PREF_STRING,
             GAMEPAD_MOTION_SENSORS_ANDROID12_CONFIRMED_PREF_STRING,
@@ -1684,6 +1700,18 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
                 DEFAULT_HARDWARE_TOUCHPAD_POINTER_SPEED
             ).coerceIn(MIN_HARDWARE_TOUCHPAD_POINTER_SPEED, MAX_HARDWARE_TOUCHPAD_POINTER_SPEED)
             config.enableCustomKeyMap = prefs.getBoolean("checkbox_special_key_map", false)
+            config.enableXiaomiStylusGestureMap = prefs.getBoolean(
+                XIAOMI_STYLUS_GESTURE_MAP_PREF_STRING,
+                DEFAULT_XIAOMI_STYLUS_GESTURE_MAP
+            )
+            config.xiaomiStylusSlideUpVk = prefs.getInt(
+                XIAOMI_STYLUS_SLIDE_UP_VK_PREF_STRING,
+                DEFAULT_XIAOMI_STYLUS_SLIDE_UP_VK
+            ).coerceIn(MIN_STYLUS_VK, MAX_STYLUS_VK)
+            config.xiaomiStylusSlideDownVk = prefs.getInt(
+                XIAOMI_STYLUS_SLIDE_DOWN_VK_PREF_STRING,
+                DEFAULT_XIAOMI_STYLUS_SLIDE_DOWN_VK
+            ).coerceIn(MIN_STYLUS_VK, MAX_STYLUS_VK)
             config.stylusMappingMode = StylusMappingMode.parse(
                 prefs.getString(STYLUS_MAPPING_MODE_PREF_STRING, StylusMappingMode.NATIVE.prefValue)
             )
