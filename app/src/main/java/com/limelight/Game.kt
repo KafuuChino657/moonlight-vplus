@@ -1951,6 +1951,9 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
     override fun onKeyboardCaptureLost() {
         if (::keyboardInputHandler.isInitialized) keyboardInputHandler.releaseAccessibilityKeys()
         refreshMetaKeyCaptureState()
+        // Accessibility interception paused mid-gesture: release any mapped stylus keys so a
+        // swallowed UP cannot leave them stuck on the host.
+        xiaomiStylusGestureHandler?.releaseAll()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
