@@ -7,6 +7,7 @@
 > - **精确同步帧节奏优化（上游 PR [#1057](https://github.com/qiin2333/moonlight-vplus/pull/1057)）**：合入 3 个上游提交，优化 60 / 120 Hz 精确同步下的 `FrameTimeline` 选帧与唤醒补提逻辑，不改动玄戒 O3 Stage 0/1/2 硬解低延迟注入路径。
 > - **触控笔三态映射**：串流中可在返回键菜单的「触控笔模式」中实时切换 **原生 / 鼠标 / 触控** 三种模式（默认原生），无需断流重连并自动保存；鼠标模式支持悬停移动、单击左键、拖动与长按右键。
 > - **小米焦点触控笔 Pro 免 Root 侧滑映射**：无需 Root 或小米闭源 SDK，直连 HyperOS `PencilEngine` 服务接收笔身上下滑手势（KeyCode `196` / `197`），默认映射 `PgUp` / `PgDn` 并可在输入设置中自定义任意键位；同时修复开启本应用无障碍服务时手势被吞的问题。
+> - **触控笔体验修复（v12.18.11-xring.3）**：合入两轮审查修正，完善菜单副标题刷新、拖拽起点与悬停脉冲、取消抬起与原生触控重试、历史手指采样回放、设备词边界匹配、外接屏/无障碍按键路由、选择弹窗生命周期及 helper 断开/遮罩/失焦时的按键释放。
 > - **Pyrowave Arm Mali GPU 修复**：集成 [KafuuChino657/pyrowave](https://github.com/KafuuChino657/pyrowave/tree/fix/mali-texel-buffer-fallback) 修复分支，解决 Mali GPU 线性纹理回退 Texel Buffer 时的原生崩溃问题。
 > - **独立包名双开共存**：Release 变体采用独立包名 **`com.limelight.vplus_mali.xring`**（桌面名称 **`Moonlight V+ XRing`**），所有 Provider 均使用 `${applicationId}` 隔离，可与原版 Moonlight V+ 共存安装。
 >
