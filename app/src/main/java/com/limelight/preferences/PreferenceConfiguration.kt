@@ -114,7 +114,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
     var enableCustomKeyMap = false
     var stylusMappingMode = StylusMappingMode.NATIVE
     // 小米焦点触控笔 Pro 侧滑手势映射
-    var enableXiaomiStylusGestureMap = false
+    var enableXiaomiStylusGestureMap = true
     var xiaomiStylusSlideUpVk = DEFAULT_XIAOMI_STYLUS_SLIDE_UP_VK
     var xiaomiStylusSlideDownVk = DEFAULT_XIAOMI_STYLUS_SLIDE_DOWN_VK
     var enableShizukuAccessibility = false
@@ -666,6 +666,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
         copy.mouseAxisCorrection = this.mouseAxisCorrection
         copy.forceMtkMaxOperatingRate = this.forceMtkMaxOperatingRate
         copy.hevcLowLatencyMode = this.hevcLowLatencyMode
+        copy.enableCustomKeyMap = this.enableCustomKeyMap
         copy.stylusMappingMode = this.stylusMappingMode
         copy.enableXiaomiStylusGestureMap = this.enableXiaomiStylusGestureMap
         copy.xiaomiStylusSlideUpVk = this.xiaomiStylusSlideUpVk
@@ -706,7 +707,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
         const val XIAOMI_STYLUS_GESTURE_MAP_PREF_STRING = "checkbox_xiaomi_stylus_gesture_map"
         const val XIAOMI_STYLUS_SLIDE_UP_VK_PREF_STRING = "stylus_slide_up_vk"
         const val XIAOMI_STYLUS_SLIDE_DOWN_VK_PREF_STRING = "stylus_slide_down_vk"
-        const val DEFAULT_XIAOMI_STYLUS_GESTURE_MAP = false
+        const val DEFAULT_XIAOMI_STYLUS_GESTURE_MAP = true
         const val DEFAULT_XIAOMI_STYLUS_SLIDE_UP_VK = 0x21 // VK_PRIOR / Page Up
         const val DEFAULT_XIAOMI_STYLUS_SLIDE_DOWN_VK = 0x22 // VK_NEXT / Page Down
         private const val MIN_STYLUS_VK = 0x01

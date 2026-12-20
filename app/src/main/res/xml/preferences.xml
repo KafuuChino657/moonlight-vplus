@@ -946,7 +946,7 @@
                     android:key="checkbox_xiaomi_stylus_gesture_map"
                     android:title="@string/title_xiaomi_stylus_gesture_map"
                     android:summary="@string/summary_xiaomi_stylus_gesture_map"
-                    android:defaultValue="false" />
+                    android:defaultValue="true" />
                 <Preference
                     android:key="pref_xiaomi_stylus_slide_up_key"
                     android:dependency="checkbox_xiaomi_stylus_gesture_map"
