@@ -108,6 +108,8 @@ class MediaCodecDecoderRenderer(
     private var videoDecoder: MediaCodec? = null
     @Volatile
     private var dolbyVisionRoutingActive = false
+    @Volatile
+    private var dolbyVisionInputTrimActive = false
     private val loggedVendorParamsKeys = HashSet<String>()
     private var rendererThread: Thread? = null
     private var needsSpsBitstreamFixup = false
@@ -1356,6 +1358,7 @@ class MediaCodecDecoderRenderer(
     ): Boolean {
         var configured = false
         dolbyVisionRoutingActive = false
+        dolbyVisionInputTrimActive = false
         val mimeType = format.getString(MediaFormat.KEY_MIME)
         try {
             val codec = MediaCodec.createByCodecName(selectedDecoderInfo.name)
@@ -1366,8 +1369,9 @@ class MediaCodecDecoderRenderer(
             setupAsyncCallback()
 
             configureAndStartDecoder(format)
+            dolbyVisionInputTrimActive = isDolbyVisionMime(mimeType)
             dolbyVisionRoutingActive =
-                isDolbyVisionMime(mimeType) &&
+                dolbyVisionInputTrimActive &&
                     format.containsKey(DV_COLOR_MODE_KEY) &&
                     format.getInteger(DV_COLOR_MODE_KEY) == 1
             LimeLog.info(
@@ -1541,6 +1545,7 @@ class MediaCodecDecoderRenderer(
         val mimeType: String
         val selectedDecoderInfo: MediaCodecInfo
         dolbyVisionRoutingActive = false
+        dolbyVisionInputTrimActive = false
 
         if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
             mimeType = "video/avc"
@@ -2491,6 +2496,7 @@ class MediaCodecDecoderRenderer(
         destroyPyrowaveDecoder()
         currentHdrMetadata = null
         dolbyVisionRoutingActive = false
+        dolbyVisionInputTrimActive = false
         if (videoDecoder != null) {
             try {
                 videoDecoder!!.release()
@@ -2737,20 +2743,33 @@ class MediaCodecDecoderRenderer(
             // Record the enqueue time for this timestamp
             recordQueuedTimestamp(timestampUs, codecFlags, hostPresentationTimeUs, hasSenderTimestamp)
 
+            val inputBuffer = nextInputBuffer!!
+            val origSize = inputBuffer.position()
+            val submitSize = if (dolbyVisionInputTrimActive) {
+                DolbyVisionRpuTrimmer.trimmedLength(
+                    inputBuffer,
+                    offset = 0,
+                    length = origSize,
+                    isCodecConfig = (codecFlags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0,
+                )
+            } else {
+                origSize
+            }
+
             if (linearBlockEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 // Modern QueueRequest API with LinearBlock for potential copy-free path
                 try {
-                    val dataSize = nextInputBuffer!!.position()
                     val block = MediaCodec.LinearBlock.obtain(
-                        Math.max(dataSize, 4096), codecNameArray!!
+                        Math.max(submitSize, 4096), codecNameArray!!
                     )!!
                     try {
                         val mapped = block.map()
-                        nextInputBuffer!!.flip()
-                        mapped.put(nextInputBuffer!!)
+                        inputBuffer.flip()
+                        inputBuffer.limit(submitSize)
+                        mapped.put(inputBuffer)
 
                         decoder.getQueueRequest(nextInputBufferIndex)
-                            .setLinearBlock(block, 0, dataSize)
+                            .setLinearBlock(block, 0, submitSize)
                             .setPresentationTimeUs(timestampUs)
                             .setFlags(codecFlags)
                             .queue()
@@ -2761,16 +2780,17 @@ class MediaCodecDecoderRenderer(
                     // Fall back to standard path on any failure
                     LimeLog.warning("LinearBlock failed, falling back: " + e.message)
                     linearBlockEnabled = false
-                    nextInputBuffer!!.flip()
+                    inputBuffer.limit(submitSize)
+                    inputBuffer.position(0)
                     decoder.queueInputBuffer(
                         nextInputBufferIndex,
-                        0, nextInputBuffer!!.limit(), timestampUs, codecFlags
+                        0, submitSize, timestampUs, codecFlags
                     )
                 }
             } else {
                 decoder.queueInputBuffer(
                     nextInputBufferIndex,
-                    0, nextInputBuffer!!.position(),
+                    0, submitSize,
                     timestampUs, codecFlags
                 )
             }
