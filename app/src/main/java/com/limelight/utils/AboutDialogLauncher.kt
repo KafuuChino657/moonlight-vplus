@@ -45,6 +45,7 @@ object AboutDialogLauncher {
     private const val OFFICIAL_SITE_CN_URL = "https://www.alkaidlab.cn/"
     private const val OFFICIAL_SITE_GLOBAL_URL = "https://www.alkaidlab.com/"
     private const val GITHUB_URL = "https://github.com/qiin2333/moonlight-vplus"
+    private const val FORK_GITHUB_URL = "https://github.com/KafuuChino657/moonlight-vplus"
     private const val BILIBILI_URL = "https://space.bilibili.com/3747591091129910"
     private const val FOUNDATION_SUNSHINE_URL =
         "https://github.com/AlkaidLab/foundation-sunshine"
@@ -102,6 +103,7 @@ object AboutDialogLauncher {
                 },
                 onBilibili = { if (BrowserOnlyLauncher.open(context, BILIBILI_URL)) d.dismiss() },
                 onGithub = { if (BrowserOnlyLauncher.open(context, GITHUB_URL)) d.dismiss() },
+                onForkRepo = { if (BrowserOnlyLauncher.open(context, FORK_GITHUB_URL)) d.dismiss() },
                 onQq = { if (openQqGroup(context)) d.dismiss() },
                 onSite = {
                     if (BrowserOnlyLauncher.open(context, officialSiteUrl(currentLocale(context)))) {

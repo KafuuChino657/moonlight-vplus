@@ -818,6 +818,8 @@
     <string name="about_dialog_description">Moonlight V+ is an enhanced client built for Foundation Sunshine, delivering a smoother game-streaming experience.</string>
     <string name="about_dialog_project_info">Based on Moonlight-Android open source project, crafted by the Foundation community</string>
     <string name="about_dialog_thanks">Thank you for choosing and supporting us.</string>
+    <string name="about_dialog_fork_notice">Unofficial fork maintained by KafuuChino657 (Moonlight V+ XRing), integrating ZeroFG VkSwapchainKHR zero-copy frame generation, XRing low-latency tuning, and stylus enhancements.</string>
+    <string name="about_dialog_fork_repo">Fork repo: github.com/KafuuChino657/moonlight-vplus</string>
     <string name="about_dialog_bilibili_badge" translatable="false">TV</string>
     <string name="about_dialog_bilibili_title">Moonlight V+ on Bilibili</string>
     <string name="about_dialog_bilibili_summary">Follow for release news and feature demos</string>

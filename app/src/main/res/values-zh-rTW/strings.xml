@@ -9,6 +9,8 @@
     <string name="game_menu_pan_zoom_reset">重設平移與縮放</string>
     <string name="open_source_title">開源授權</string>
     <string name="about_dialog_open_source_action">開源授權</string>
+    <string name="about_dialog_fork_notice">本版本為 KafuuChino657 維護的非官方魔改分支（Moonlight V+ XRing），整合 ZeroFG VkSwapchainKHR 零拷貝幀生成、玄戒低延遲最佳化與觸控筆增強。</string>
+    <string name="about_dialog_fork_repo">魔改分支倉庫：github.com/KafuuChino657/moonlight-vplus</string>
     <string name="open_source_intro">查看此應用所含開源元件的專案來源與授權條款</string>
     <string name="open_source_back">返回</string>
     <string name="open_source_component_details">元件詳情</string>

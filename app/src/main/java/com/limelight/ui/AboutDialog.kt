@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -348,7 +350,8 @@ internal fun AboutDialogContent(
     onClose: () -> Unit,
     initialFocusIndex: Int = 0,
     focusRequestGeneration: Int = 0,
-    onFocusChanged: (Int) -> Unit = {}
+    onFocusChanged: (Int) -> Unit = {},
+    onForkRepo: (() -> Unit)? = null
 ) {
     val focusRequesters = remember { List(8) { FocusRequester() } }
     val targetIndex = initialFocusIndex.takeIf { it in focusRequesters.indices } ?: 6
@@ -398,7 +401,8 @@ internal fun AboutDialogContent(
                         handbookFocus = focusModifier(0, 6, 2, 0, 1),
                         ecosystemFocus = focusModifier(1, 6, 2, 0, 7),
                         openSourceFocus = focusModifier(7, 6, 2, 1, 7),
-                        bilibiliFocus = focusModifier(2, 7, 3, 2, 2)
+                        bilibiliFocus = focusModifier(2, 7, 3, 2, 2),
+                        onForkRepo = onForkRepo
                     )
                 } else {
                     Column(
@@ -455,6 +459,30 @@ internal fun AboutDialogContent(
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(top = 4.dp)
+                        )
+                        Text(
+                            stringResource(R.string.about_dialog_fork_notice),
+                            color = colorResource(R.color.app_dialog_subtitle_color),
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                        Text(
+                            stringResource(R.string.about_dialog_fork_repo),
+                            color = appAccentColor(),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .then(
+                                    if (onForkRepo != null) {
+                                        Modifier.clickable(onClick = onForkRepo)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         )
 
                         Row(
@@ -554,7 +582,8 @@ private fun LandscapeAboutContent(
     handbookFocus: Modifier,
     ecosystemFocus: Modifier,
     openSourceFocus: Modifier,
-    bilibiliFocus: Modifier
+    bilibiliFocus: Modifier,
+    onForkRepo: (() -> Unit)? = null
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -620,6 +649,31 @@ private fun LandscapeAboutContent(
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+            )
+            Text(
+                stringResource(R.string.about_dialog_fork_notice),
+                color = colorResource(R.color.app_dialog_subtitle_color),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+            )
+            Text(
+                stringResource(R.string.about_dialog_fork_repo),
+                color = appAccentColor(),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .then(
+                        if (onForkRepo != null) {
+                            Modifier.clickable(onClick = onForkRepo)
+                        } else {
+                            Modifier
+                        }
+                    )
             )
 
             Row(

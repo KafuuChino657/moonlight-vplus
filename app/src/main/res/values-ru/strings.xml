@@ -727,6 +727,8 @@
     <string name="about_dialog_description">Moonlight V+ — расширенный клиент для Foundation Sunshine с улучшенной плавностью игровых трансляций.</string>
     <string name="about_dialog_project_info">Создан сообществом Foundation на основе открытого проекта Moonlight-Android</string>
     <string name="about_dialog_thanks">Спасибо за ваш выбор и поддержку.</string>
+    <string name="about_dialog_fork_notice">Неофициальная сборка KafuuChino657 (Moonlight V+ XRing): ZeroFG VkSwapchainKHR без копирования, снижение задержки XRing и улучшения стилуса.</string>
+    <string name="about_dialog_fork_repo">Репозиторий форка: github.com/KafuuChino657/moonlight-vplus</string>
     <string name="about_dialog_bilibili_title">Moonlight V+ на Bilibili</string>
     <string name="about_dialog_bilibili_summary">Новости версий и демонстрации функций</string>
     <string name="about_dialog_handbook_action">Документация</string>

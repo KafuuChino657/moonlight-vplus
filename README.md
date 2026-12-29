@@ -8,13 +8,15 @@
 > - **触控笔三态映射（PR [#1064](https://github.com/qiin2333/moonlight-vplus/pull/1064)）**：串流中可在返回键菜单「触控笔模式」实时切换 **原生 / 鼠标 / 触控** 三种模式（默认原生），无需断流重连并自动保存。
 > - **小米焦点触控笔 Pro 免 Root 侧滑映射（PR [#1065](https://github.com/qiin2333/moonlight-vplus/pull/1065)）**：个人分支默认开启，直连 HyperOS `PencilEngine` 接收笔身上下滑手势（KeyCode `196` / `197`），默认映射 `PgUp` / `PgDn`，并包含 `onKeyboardCaptureLost()` 按键释放与 `dispatchKeyEvent` lint 修复。
 > - **Pyrowave Arm Mali GPU 修复**：集成 [KafuuChino657/pyrowave](https://github.com/KafuuChino657/pyrowave/tree/fix/mali-texel-buffer-fallback) 修复分支，解决 Mali GPU 线性纹理回退 Texel Buffer 时的原生崩溃问题。
+> - **ZeroFG v1.3.0 `VkSwapchainKHR` 零拷贝帧生成（`xring.5` 新增，对应上游 PR [#1115](https://github.com/qiin2333/moonlight-vplus/pull/1115) 及后续性能 PR）**：将呈现路径切换为 `VkSwapchainKHR` 零拷贝直呈，融合 ZeroFG / FSR1 消除串行 `vkWaitForFences`，解禁 `3×/4×` 多倍插帧与 `1080p` / 原生分辨率（ZeroFG 内部宽上限提升至 `3840`，采集像素上限 `3840×2160`），并包含 `MAILBOX` 背压门控、`ZeroPacer` 真实回调间隔防正反馈自锁与热切分辨率自动重建资源。
+> - **应用内更新源重定向与关于页说明（`xring.5` 新增）**：应用内更新检测（含中文环境路径）已直连本仓库 `KafuuChino657/moonlight-vplus/releases/latest`；首页左上角「关于」弹窗已追加非官方魔改分支说明与本仓库直达链接（底部上游 GitHub 按钮仍保留指向 `qiin2333/moonlight-vplus`）。
 > - **独立包名双开共存**：Release 变体采用独立包名 **`com.limelight.vplus_mali.xring`**（桌面名称 **`Moonlight V+ XRing`**），可与原版 Moonlight V+ 共存安装。
 >
 > ---
 >
-> **English Summary**: Unofficial fork maintained by **KafuuChino657 (Chino Kafuu)** under **GPLv3**, rebased onto upstream **`v12.18.19-rc.4`** (`3304f35f`, which includes final PR [#1057](https://github.com/qiin2333/moonlight-vplus/pull/1057), PR [#1062](https://github.com/qiin2333/moonlight-vplus/pull/1062) with API 30 & Dolby Vision guards, and PR [#1077](https://github.com/qiin2333/moonlight-vplus/pull/1077)). Adds PR [#1064](https://github.com/qiin2333/moonlight-vplus/pull/1064) three-mode stylus mapping, PR [#1065](https://github.com/qiin2333/moonlight-vplus/pull/1065) root-free Xiaomi Focus Pen Pro slide gestures (enabled by default in this personal build), and the **Arm Mali Pyrowave** texel-buffer fallback fix (`KafuuChino657/pyrowave`). Built as **`com.limelight.vplus_mali.xring`** (**Moonlight V+ XRing**).
+> **English Summary**: Unofficial fork maintained by **KafuuChino657 (Chino Kafuu)** under **GPLv3**, rebased onto upstream **`v12.18.19-rc.4`** (`3304f35f`, which includes final PR [#1057](https://github.com/qiin2333/moonlight-vplus/pull/1057), PR [#1062](https://github.com/qiin2333/moonlight-vplus/pull/1062) with API 30 & Dolby Vision guards, and PR [#1077](https://github.com/qiin2333/moonlight-vplus/pull/1077)). Adds PR [#1064](https://github.com/qiin2333/moonlight-vplus/pull/1064) three-mode stylus mapping, PR [#1065](https://github.com/qiin2333/moonlight-vplus/pull/1065) root-free Xiaomi Focus Pen Pro slide gestures (enabled by default in this personal build), the **Arm Mali Pyrowave** texel-buffer fallback fix (`KafuuChino657/pyrowave`), and (**`xring.5`**) **ZeroFG v1.3.0 `VkSwapchainKHR` zero-copy presentation**, fused ZeroFG/FSR1 submission, unlocked `3×/4×` & native resolution (up to `3840` internal width / `3840×2160` capture), in-app updates redirected to `KafuuChino657/moonlight-vplus`, and an unofficial fork notice/link in the About dialog. Built as **`com.limelight.vplus_mali.xring`** (**Moonlight V+ XRing**).
 
-#### 玄戒 O3 实测解码延迟对照 / XRing O3 Decode Latency Benchmark
+#### 玄戒 O3 实测解码与零拷贝插帧对照 / XRing O3 Decode & Zero-Copy Framegen Benchmarks
 
 测试条件：分辨率 `3408 × 2272`（玄戒 XRing O3 实机串流）
 
@@ -22,6 +24,12 @@
 |---|---:|---:|---:|
 | `3408 × 2272 @ 30 FPS` | `20 ms` | **`8 ms`** | `-12 ms (-60%)` |
 | `3408 × 2272 @ 60 Hz` | `11 ms` | **`6 ms`** | `-5 ms (-45%)` |
+
+| ZeroFG 4× 插帧测试 / Benchmark (`xring.4` → `xring.5`) | `xring.4`（CPU 双拷贝） | `xring.5`（`VkSwapchainKHR` 零拷贝） |
+|---|---|---|
+| 平板 4× 帧率 / 分发耗时 / 丢帧 | `86.4 fps / 46 ms / 56 drop` | **`120 fps / 3–5 ms / 0 drop`** |
+| 原生 `1440p` 4× 整机功耗 | — | **`7.08 W`** |
+| 原生 `3408 × 2272` 4× 整机功耗 | — | **`9.36 W`** |
 
 <div align="center">
   <img src="./app/src/main/res/drawable/vplus.webp" width="100" alt="Moonlight V+ Logo">
