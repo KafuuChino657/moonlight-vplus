@@ -2012,8 +2012,12 @@ class StreamSettings : ThemedAppCompatActivity() {
                             valueText,
                             disabledAccent,
                             { preference ->
-                                val entry = preference.entry?.toString()
-                                if (entry.isNullOrBlank()) "—" else entry
+                                if (preference.key == FramegenSettings.PREF_QUALITY_PRESET) {
+                                    resolveFramegenQualityDisplayLabel(preference)
+                                } else {
+                                    val entry = preference.entry?.toString()
+                                    if (entry.isNullOrBlank()) "—" else entry
+                                }
                             },
                         ) { preference ->
                             // 主机指针操作模式的第二行改为当前模式的说明，与游戏内「操作方式」共用文案。
@@ -4140,7 +4144,24 @@ class StreamSettings : ThemedAppCompatActivity() {
             val saved = prefs.getString(FramegenSettings.PREF_QUALITY_PRESET, null)
             val useZeroFg = FramegenSettings.isZeroFgBackend(prefs)
             updateFramegenQualityVisibility(saved ?: FramegenSettings.defaultQualityPreset(useZeroFg))
-            updateFramegenQualitySummary(prefs, saved, useZeroFg)
+        }
+
+        private fun resolveFramegenQualityDisplayLabel(
+            pref: ListPreference,
+            presetOverride: String? = null,
+            useZeroFgOverride: Boolean? = null
+        ): String {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(pref.context)
+            val useZeroFg = useZeroFgOverride ?: FramegenSettings.isZeroFgBackend(prefs)
+            val effective = presetOverride?.takeUnless { it.isBlank() }
+                ?: prefs.getString(FramegenSettings.PREF_QUALITY_PRESET, null)?.takeUnless { it.isBlank() }
+                ?: FramegenSettings.defaultQualityPreset(useZeroFg)
+            val entryIndex = pref.findIndexOfValue(effective)
+            return if (entryIndex >= 0 && entryIndex < pref.entries.size) {
+                pref.entries[entryIndex].toString()
+            } else {
+                "—"
+            }
         }
 
         private fun updateFramegenQualitySummary(
@@ -4149,15 +4170,22 @@ class StreamSettings : ThemedAppCompatActivity() {
             useZeroFg: Boolean
         ) {
             val pref = findPreference<ListPreference>(FramegenSettings.PREF_QUALITY_PRESET) ?: return
-            val effective = presetOverride?.takeUnless { it.isBlank() }
-                ?: prefs.getString(FramegenSettings.PREF_QUALITY_PRESET, null)?.takeUnless { it.isBlank() }
-                ?: FramegenSettings.defaultQualityPreset(useZeroFg)
-            val entryIndex = pref.findIndexOfValue(effective)
-            if (entryIndex >= 0 && entryIndex < pref.entries.size) {
-                pref.summary = pref.entries[entryIndex]
-            } else {
-                pref.setSummary(R.string.summary_framegen_quality_preset)
-            }
+            // During onCreatePreferences(), applyListPreferenceCurrentValueSummary() runs right
+            // after setupFramegenPreferences() and installs the initial SummaryProvider. Skip
+            // early calls so child.summary stays as the raw XML description (avoiding double lines).
+            if (pref.summaryProvider == null) return
+            // Never assign pref.entries[idx] to pref.summary: ListPreference.getSummary() runs
+            // String.format() and crashes on unescaped "%" (e.g. "75%"). Reinstall a fresh
+            // SummaryProvider instance so Preference triggers notifyChanged() safely.
+            val valueText = ContextCompat.getColor(pref.context, R.color.ui_shell_text_primary)
+            val disabledAccent = ContextCompat.getColor(pref.context, R.color.ui_shell_text_disabled_primary)
+            val description = getString(R.string.summary_framegen_quality_preset)
+            applyHighlightedSummary(
+                pref,
+                valueText,
+                disabledAccent,
+                { preference -> resolveFramegenQualityDisplayLabel(preference, presetOverride, useZeroFg) },
+            ) { description }
         }
 
         private fun updateBackgroundPreferenceVisibility(sourceValue: String?) {
