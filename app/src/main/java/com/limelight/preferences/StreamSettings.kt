@@ -3993,6 +3993,7 @@ class StreamSettings : ThemedAppCompatActivity() {
             DeveloperUnlockSettings.migrateLegacyPrefs(prefs)
             FramegenSettings.migrateLegacyCustomScale(prefs, getSelectedStreamWidth(prefs))
             setupDeveloperUnlockPreference()
+            setupFramegenBackendPreference()
             setupFramegenSelfTestPreference()
             setupFramegenLosslessDllPreference()
             setupFramegenEnabledPreference()
@@ -4060,20 +4061,36 @@ class StreamSettings : ThemedAppCompatActivity() {
             }
         }
 
+        private fun setupFramegenBackendPreference() {
+            findPreference<ListPreference>(FramegenSettings.PREF_BACKEND)?.onPreferenceChangeListener =
+                Preference.OnPreferenceChangeListener { _, newValue ->
+                    val useZeroFg = newValue == FramegenSettings.BACKEND_ZEROFG
+                    val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+                    refreshDeveloperFeatureGateState(
+                        unlocked = DeveloperUnlockSettings.isUnlocked(prefs),
+                        dllReady = FramegenSettings.isLosslessDllReady(prefs),
+                        useZeroFg = useZeroFg
+                    )
+                    true
+                }
+        }
+
         private fun setupFramegenEnabledPreference() {
             findPreference<CheckBoxPreference>(FramegenSettings.PREF_ENABLED)?.onPreferenceChangeListener =
                 Preference.OnPreferenceChangeListener { _, newValue ->
                     if (newValue == true) {
                         val ctx = requireContext()
                         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-                        if (!DeveloperUnlockSettings.isUnlocked(prefs)) {
-                            showDeveloperUnlockDialog()
-                            return@OnPreferenceChangeListener false
-                        }
-                        if (!FramegenSettings.isLosslessDllReady(prefs)) {
-                            Toast.makeText(ctx, R.string.toast_framegen_need_lossless_dll, Toast.LENGTH_LONG).show()
-                            updateFramegenDllPreferenceSummary()
-                            return@OnPreferenceChangeListener false
+                        if (!FramegenSettings.isZeroFgBackend(prefs)) {
+                            if (!DeveloperUnlockSettings.isUnlocked(prefs)) {
+                                showDeveloperUnlockDialog()
+                                return@OnPreferenceChangeListener false
+                            }
+                            if (!FramegenSettings.isLosslessDllReady(prefs)) {
+                                Toast.makeText(ctx, R.string.toast_framegen_need_lossless_dll, Toast.LENGTH_LONG).show()
+                                updateFramegenDllPreferenceSummary()
+                                return@OnPreferenceChangeListener false
+                            }
                         }
                         if (!com.limelight.framegen.FramegenInterceptor.isAvailable()) {
                             Toast.makeText(ctx, R.string.toast_framegen_unavailable, Toast.LENGTH_LONG).show()
@@ -4091,14 +4108,16 @@ class StreamSettings : ThemedAppCompatActivity() {
                     if (newValue == true) {
                         val ctx = requireContext()
                         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-                        if (!DeveloperUnlockSettings.isUnlocked(prefs)) {
-                            showDeveloperUnlockDialog()
-                            return@OnPreferenceChangeListener false
-                        }
-                        if (!FramegenSettings.isLosslessDllReady(prefs)) {
-                            Toast.makeText(ctx, R.string.toast_framegen_need_lossless_dll, Toast.LENGTH_LONG).show()
-                            updateFramegenDllPreferenceSummary()
-                            return@OnPreferenceChangeListener false
+                        if (!FramegenSettings.isZeroFgBackend(prefs)) {
+                            if (!DeveloperUnlockSettings.isUnlocked(prefs)) {
+                                showDeveloperUnlockDialog()
+                                return@OnPreferenceChangeListener false
+                            }
+                            if (!FramegenSettings.isLosslessDllReady(prefs)) {
+                                Toast.makeText(ctx, R.string.toast_framegen_need_lossless_dll, Toast.LENGTH_LONG).show()
+                                updateFramegenDllPreferenceSummary()
+                                return@OnPreferenceChangeListener false
+                            }
                         }
                         if (!com.limelight.framegen.FramegenInterceptor.isAvailable()) {
                             Toast.makeText(ctx, R.string.toast_framegen_unavailable, Toast.LENGTH_LONG).show()
@@ -4110,15 +4129,35 @@ class StreamSettings : ThemedAppCompatActivity() {
         }
 
         private fun setupFramegenQualityPreference() {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
             findPreference<ListPreference>(FramegenSettings.PREF_QUALITY_PRESET)?.onPreferenceChangeListener =
                 Preference.OnPreferenceChangeListener { _, newValue ->
-                    updateFramegenQualityVisibility(newValue as? String)
+                    val chosen = newValue as? String
+                    updateFramegenQualityVisibility(chosen)
+                    updateFramegenQualitySummary(prefs, chosen, FramegenSettings.isZeroFgBackend(prefs))
                     true
                 }
-            updateFramegenQualityVisibility(
-                PreferenceManager.getDefaultSharedPreferences(requireContext())
-                    .getString(FramegenSettings.PREF_QUALITY_PRESET, null)
-            )
+            val saved = prefs.getString(FramegenSettings.PREF_QUALITY_PRESET, null)
+            val useZeroFg = FramegenSettings.isZeroFgBackend(prefs)
+            updateFramegenQualityVisibility(saved ?: FramegenSettings.defaultQualityPreset(useZeroFg))
+            updateFramegenQualitySummary(prefs, saved, useZeroFg)
+        }
+
+        private fun updateFramegenQualitySummary(
+            prefs: SharedPreferences,
+            presetOverride: String?,
+            useZeroFg: Boolean
+        ) {
+            val pref = findPreference<ListPreference>(FramegenSettings.PREF_QUALITY_PRESET) ?: return
+            val effective = presetOverride?.takeUnless { it.isBlank() }
+                ?: prefs.getString(FramegenSettings.PREF_QUALITY_PRESET, null)?.takeUnless { it.isBlank() }
+                ?: FramegenSettings.defaultQualityPreset(useZeroFg)
+            val entryIndex = pref.findIndexOfValue(effective)
+            if (entryIndex >= 0 && entryIndex < pref.entries.size) {
+                pref.summary = pref.entries[entryIndex]
+            } else {
+                pref.setSummary(R.string.summary_framegen_quality_preset)
+            }
         }
 
         private fun updateBackgroundPreferenceVisibility(sourceValue: String?) {
@@ -4742,14 +4781,20 @@ class StreamSettings : ThemedAppCompatActivity() {
                 }
         }
 
-        private fun refreshDeveloperFeatureGateState() {
+        private fun refreshDeveloperFeatureGateState(
+            unlocked: Boolean? = null,
+            dllReady: Boolean? = null,
+            useZeroFg: Boolean? = null
+        ) {
             val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
-            val unlocked = DeveloperUnlockSettings.isUnlocked(prefs)
-            val dllReady = FramegenSettings.isLosslessDllReady(prefs)
+            val resolvedUnlocked = unlocked ?: DeveloperUnlockSettings.isUnlocked(prefs)
+            val resolvedDllReady = dllReady ?: FramegenSettings.isLosslessDllReady(prefs)
+            val resolvedZeroFg = useZeroFg ?: FramegenSettings.isZeroFgBackend(prefs)
+            val framegenReady = resolvedZeroFg || (resolvedUnlocked && resolvedDllReady)
 
             findPreference<Preference>(DeveloperUnlockSettings.PREF_ENTRY)?.summary =
                 getString(
-                    if (unlocked) {
+                    if (resolvedUnlocked) {
                         R.string.summary_developer_unlock_unlocked
                     } else {
                         R.string.summary_developer_unlock_locked
@@ -4757,29 +4802,40 @@ class StreamSettings : ThemedAppCompatActivity() {
                 )
 
             findPreference<CheckBoxPreference>(FramegenSettings.PREF_ENABLED)?.let { pref ->
-                pref.isEnabled = unlocked && dllReady
-                if ((!unlocked || !dllReady) && pref.isChecked) {
+                pref.isEnabled = framegenReady
+                if (!framegenReady && pref.isChecked) {
                     pref.isChecked = false
                     prefs.edit { putBoolean(FramegenSettings.PREF_ENABLED, false) }
                 }
                 pref.summary = getString(
                     when {
-                        !unlocked -> R.string.summary_framegen_enabled_locked
-                        !dllReady -> R.string.summary_framegen_enabled_needs_dll
+                        resolvedZeroFg -> R.string.summary_framegen_enabled_zerofg
+                        !resolvedUnlocked -> R.string.summary_framegen_enabled_locked
+                        !resolvedDllReady -> R.string.summary_framegen_enabled_needs_dll
                         else -> R.string.summary_framegen_enabled
                     }
                 )
             }
 
-            updateFramegenAdaptivePreferenceState(prefs, unlocked, dllReady)
+            updateFramegenAdaptivePreferenceState(prefs, resolvedUnlocked, resolvedDllReady, resolvedZeroFg)
+            findPreference<ListPreference>(FramegenSettings.PREF_MULTIPLIER_MODE)?.let { pref ->
+                updateRuntimeVisibility(pref, resolvedZeroFg)
+                pref.isEnabled = resolvedZeroFg
+            }
+            findPreference<CheckBoxPreference>(FramegenSettings.PREF_ZEROPACER_ENABLED)?.let { pref ->
+                updateRuntimeVisibility(pref, resolvedZeroFg)
+                pref.isEnabled = resolvedZeroFg
+            }
+            updateFramegenQualitySummary(prefs, null, resolvedZeroFg)
         }
 
         private fun updateFramegenAdaptivePreferenceState(
             prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext()),
             unlocked: Boolean = DeveloperUnlockSettings.isUnlocked(prefs),
-            dllReady: Boolean = FramegenSettings.isLosslessDllReady(prefs)
+            dllReady: Boolean = FramegenSettings.isLosslessDllReady(prefs),
+            useZeroFg: Boolean = FramegenSettings.isZeroFgBackend(prefs)
         ) {
-            val showAdaptive = unlocked && dllReady
+            val showAdaptive = useZeroFg || (unlocked && dllReady)
             findPreference<CheckBoxPreference>(FramegenSettings.PREF_ADAPTIVE_ENABLED)?.let { pref ->
                 updateRuntimeVisibility(pref, showAdaptive)
                 pref.isEnabled = showAdaptive
