@@ -288,16 +288,14 @@ class FramegenRuntimePlannerTest {
             FramegenRuntimePlanner.MENU_MODES,
             FramegenRuntimePlanner.menuModesForBackend(useZeroFg = true)
         )
-        val adaptivePrefs = inMemoryPrefs(
-            mapOf(
-                FramegenSettings.PREF_ENABLED to true,
-                FramegenSettings.PREF_BACKEND to FramegenSettings.BACKEND_ZEROFG,
-                FramegenSettings.PREF_MULTIPLIER_MODE to FramegenSettings.MULTIPLIER_ADAPTIVE
-            )
-        )
         assertEquals(
             120,
-            FramegenRuntimePlanner.presentationFps(adaptivePrefs, inputFps = 30, maxDisplayFps = 144)
+            FramegenRuntimePlanner.computePresentationFps(
+                inputFps = 30,
+                useZeroFg = true,
+                multiplierMode = FramegenSettings.MULTIPLIER_ADAPTIVE,
+                maxDisplayFps = 144
+            )
         )
     }
 
