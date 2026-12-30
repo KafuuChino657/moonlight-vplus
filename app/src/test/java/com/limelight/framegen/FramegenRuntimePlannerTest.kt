@@ -221,6 +221,86 @@ class FramegenRuntimePlannerTest {
         assertEquals(FramegenSettings.SWAPCHAIN_MODE_MAILBOX, FramegenSettings.hdrPresentMode(unknownPrefs))
     }
 
+    @Test
+    fun swapchainPresentModes_asymmetricSdrAndHdrOverrides() {
+        val fifoMailboxPrefs = inMemoryPrefs(
+            mapOf(
+                FramegenSettings.PREF_ENABLED to true,
+                FramegenSettings.PREF_BACKEND to FramegenSettings.BACKEND_ZEROFG,
+                FramegenSettings.PREF_SDR_PRESENT_MODE to FramegenSettings.SWAPCHAIN_MODE_FIFO,
+                FramegenSettings.PREF_HDR_PRESENT_MODE to FramegenSettings.SWAPCHAIN_MODE_MAILBOX
+            )
+        )
+        val cfg1 = FramegenRuntimePlanner.buildConfigForStream(
+            prefs = fifoMailboxPrefs,
+            width = 2560,
+            height = 1440,
+            inputFps = 60,
+            inputHdrEnabled = true,
+            inputHdrMode = MoonBridge.HDR_MODE_HDR10,
+            inputHdrFullRange = true,
+            maxDisplayFps = 120,
+            isReady = true
+        )
+        assertNotNull(cfg1)
+        assertEquals(FramegenSettings.SWAPCHAIN_MODE_CODE_FIFO, cfg1!!.sdrPresentModeCode)
+        assertEquals(FramegenSettings.SWAPCHAIN_MODE_CODE_MAILBOX, cfg1.hdrPresentModeCode)
+
+        val mailboxFifoPrefs = inMemoryPrefs(
+            mapOf(
+                FramegenSettings.PREF_ENABLED to true,
+                FramegenSettings.PREF_BACKEND to FramegenSettings.BACKEND_ZEROFG,
+                FramegenSettings.PREF_SDR_PRESENT_MODE to FramegenSettings.SWAPCHAIN_MODE_MAILBOX,
+                FramegenSettings.PREF_HDR_PRESENT_MODE to FramegenSettings.SWAPCHAIN_MODE_FIFO
+            )
+        )
+        val cfg2 = FramegenRuntimePlanner.buildConfigForStream(
+            prefs = mailboxFifoPrefs,
+            width = 2560,
+            height = 1440,
+            inputFps = 60,
+            inputHdrEnabled = true,
+            inputHdrMode = MoonBridge.HDR_MODE_HDR10,
+            inputHdrFullRange = true,
+            maxDisplayFps = 120,
+            isReady = true
+        )
+        assertNotNull(cfg2)
+        assertEquals(FramegenSettings.SWAPCHAIN_MODE_CODE_MAILBOX, cfg2!!.sdrPresentModeCode)
+        assertEquals(FramegenSettings.SWAPCHAIN_MODE_CODE_FIFO, cfg2.hdrPresentModeCode)
+    }
+
+    @Test
+    fun menuModesForBackend_andAdaptiveCap() {
+        assertEquals(
+            listOf(FramegenRuntimePlanner.MODE_OFF, FramegenSettings.MULTIPLIER_2X),
+            FramegenRuntimePlanner.menuModesForBackend(useZeroFg = false)
+        )
+        assertEquals(
+            FramegenSettings.MULTIPLIER_2X,
+            FramegenRuntimePlanner.activeMenuMode(
+                captureActive = true,
+                multiplierMode = FramegenSettings.MULTIPLIER_4X,
+                useZeroFg = false
+            )
+        )
+        assertEquals(
+            FramegenRuntimePlanner.MENU_MODES,
+            FramegenRuntimePlanner.menuModesForBackend(useZeroFg = true)
+        )
+        val adaptivePrefs = inMemoryPrefs(
+            mapOf(
+                FramegenSettings.PREF_ENABLED to true,
+                FramegenSettings.PREF_BACKEND to FramegenSettings.BACKEND_ZEROFG,
+                FramegenSettings.PREF_MULTIPLIER_MODE to FramegenSettings.MULTIPLIER_ADAPTIVE
+            )
+        )
+        assertEquals(
+            120,
+            FramegenRuntimePlanner.presentationFps(adaptivePrefs, inputFps = 30, maxDisplayFps = 144)
+        )
+    }
+
     private fun inMemoryPrefs(initial: Map<String, Any?>): SharedPreferences =
         object : SharedPreferences {
             private val values = initial.toMutableMap()

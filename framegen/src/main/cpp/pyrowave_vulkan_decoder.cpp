@@ -2375,7 +2375,39 @@ struct PyrowaveVulkanDecoder::impl {
                 std::lock_guard<std::mutex> lock(present_mutex);
                 in_flight_acquired += 1;
             }
-            auto release_acquired = [this]() {
+            auto release_acquired = [this, &slot]() {
+                if (device != VK_NULL_HANDLE && queue != VK_NULL_HANDLE &&
+                    slot.acquire_sem != VK_NULL_HANDLE && slot.fence != VK_NULL_HANDLE) {
+                    const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+                    VkSubmitInfo drain_info{
+                        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                        .pNext = nullptr,
+                        .waitSemaphoreCount = 1,
+                        .pWaitSemaphores = &slot.acquire_sem,
+                        .pWaitDstStageMask = &wait_stage,
+                        .commandBufferCount = 0,
+                        .pCommandBuffers = nullptr,
+                        .signalSemaphoreCount = 0,
+                        .pSignalSemaphores = nullptr,
+                    };
+                    VkResult drain_res = VK_ERROR_DEVICE_LOST;
+                    {
+                        std::lock_guard<std::mutex> q_lock(queue_mutex);
+                        vkResetFences(device, 1, &slot.fence);
+                        drain_res = vkQueueSubmit(queue, 1, &drain_info, slot.fence);
+                    }
+                    if (drain_res == VK_SUCCESS) {
+                        const VkResult wr = vkWaitForFences(
+                            device, 1, &slot.fence, VK_TRUE, 200'000'000ULL);
+                        if (wr != VK_SUCCESS) {
+                            LOGW("PyroWave ZeroFG: release_acquired fence drain res=%d", static_cast<int>(wr));
+                        }
+                    } else {
+                        LOGW("PyroWave ZeroFG: release_acquired semaphore drain submit res=%d", static_cast<int>(drain_res));
+                    }
+                    slot.submitted = false;
+                    slot.query_pending = false;
+                }
                 {
                     std::lock_guard<std::mutex> lock(present_mutex);
                     if (in_flight_acquired > 0) in_flight_acquired -= 1;

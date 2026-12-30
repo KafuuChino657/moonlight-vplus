@@ -898,7 +898,12 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
-        DisplayPositionManager(this, prefConfig, streamView).setupDisplayPosition()
+        DisplayPositionManager(
+            this,
+            prefConfig,
+            streamView,
+            mirrorView = if (::framegenView.isInitialized) framegenView else null
+        ).setupDisplayPosition()
 
         floatBallHandler = FloatBallHandler(this, prefConfig)
         floatBallHandler.initialize()
@@ -3689,8 +3694,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             updateStreamViewSize(baseWidth, baseHeight)
             if (framegenCapture != null) {
                 if (FramegenSettings.isCaptureResolutionSupported(baseWidth, baseHeight)) {
-                    LimeLog.info("Re-arming FramegenCapture after live host resolution change -> ${baseWidth}x${baseHeight}")
-                    prepareFramegenSurface(showEnabledToast = false)
+                    rearmFramegenCaptureAfterResolutionChange(baseWidth, baseHeight)
                 } else {
                     setFramegenLiveMode(enabled = false, multiplierMode = null)
                 }
@@ -3908,23 +3912,112 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         )
     }
 
+    private fun rearmFramegenCaptureAfterResolutionChange(width: Int, height: Int) {
+        val prefs = defaultPreferences()
+        if (isExternalDisplayActive()) {
+            setFramegenLiveMode(enabled = false, multiplierMode = null)
+            return
+        }
+        val config = FramegenRuntimePlanner.configForStream(
+            prefs,
+            width,
+            height,
+            prefConfig.fps,
+            framegenInputHdrEnabled,
+            prefConfig.hdrMode,
+            shouldUseFullRangeHdr(prefConfig.hdrMode),
+            maxDisplayRefreshRateFps()
+        ) ?: run {
+            setFramegenLiveMode(enabled = false, multiplierMode = null)
+            return
+        }
+        LimeLog.info("Re-arming FramegenCapture after live host resolution change -> ${width}x${height}")
+        val switchedBack = decoderRenderer?.switchToDirectOutputSurfaceLive(
+            onLateComplete = { lateSucceeded, releaseInFlight ->
+                if (!lateSucceeded) {
+                    releaseInFlight()
+                    return@switchToDirectOutputSurfaceLive
+                }
+                try {
+                    runOnUiThread {
+                        try {
+                            if (!isFinishing && !destroying) {
+                                completeLiveDisableTeardown(prefs, lateCompletion = true)
+                            }
+                        } finally {
+                            releaseInFlight()
+                        }
+                    }
+                } catch (t: Throwable) {
+                    LimeLog.warning(
+                        "Framegen resolution re-arm late disable dispatch failed: " +
+                            "${t.javaClass.simpleName}: ${t.message}"
+                    )
+                    releaseInFlight()
+                }
+            }
+        ) ?: true
+        if (!switchedBack) {
+            LimeLog.warning("Framegen resolution re-arm deferred: codec switch back to direct surface failed")
+            return
+        }
+        val oldCapture = framegenCapture
+        framegenCapture = null
+        framegenAdaptiveController.reset()
+        decoderRenderer?.setFramegenCaptureSwitchReady(false)
+        val prevGen = framegenSurfaceGeneration.incrementAndGet()
+        pendingFramegenSurfaceAction = null
+        enqueueFramegenSurfaceTask {
+            if (framegenSurfaceGeneration.get() == prevGen) {
+                FramegenInterceptor.configureOutputSurface(null)
+                FramegenInterceptor.nativeResetFrameCounter()
+            }
+            runOnUiThread {
+                oldCapture?.release()
+            }
+        }
+        applyFramegenConfig(config)
+        val newCapture = FramegenCapture.create(width, height)
+        if (newCapture == null) {
+            if (::framegenView.isInitialized) {
+                framegenView.visibility = View.GONE
+            }
+            updateFramegenViewFrameRateCategory(false)
+            updateWindowRefreshRateHint(prefConfig.fps, restoreStartupMode = true)
+            LimeLog.warning("Framegen capture recreate failed for ${width}x${height}; staying on direct output")
+            return
+        }
+        framegenCapture = newCapture
+        decoderRenderer?.armLiveFramegenCaptureSwitch(newCapture.surface)
+        updateFramegenViewFrameRateCategory(true)
+        val gen = framegenSurfaceGeneration.incrementAndGet()
+        runWhenFramegenSurfaceReady(gen) { overlaySurface ->
+            prewarmFramegen(overlaySurface, gen, revertOnFailure = true)
+        }
+        updateWindowRefreshRateHint(config.presentationFps)
+    }
+
     data class FramegenMenuState(
         val available: Boolean,
         val unavailableReasonRes: Int?,
-        val activeMode: String
+        val activeMode: String,
+        val useZeroFg: Boolean = true
     )
 
     fun getFramegenMenuState(): FramegenMenuState {
         val prefs = defaultPreferences()
+        val useZeroFg = FramegenSettings.isZeroFgBackend(prefs)
         val unavailableReason = resolveFramegenUnavailableReason(prefs)
         val activeMode = FramegenRuntimePlanner.activeMenuMode(
             captureActive = framegenCapture != null || pyrowaveFramegenActive,
-            multiplierMode = FramegenSettings.multiplierMode(prefs)
+            multiplierMode = FramegenSettings.multiplierMode(prefs),
+            useZeroFg = useZeroFg
         )
         return FramegenMenuState(
             available = unavailableReason == null,
             unavailableReasonRes = unavailableReason,
-            activeMode = activeMode
+            activeMode = activeMode,
+            useZeroFg = useZeroFg
         )
     }
 
@@ -3949,6 +4042,11 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             "pyrowave" -> return R.string.game_menu_framegen_unavailable_pyrowave
             "external_display", "fps_cap" -> return R.string.game_menu_framegen_unavailable_generic
             "resolution" -> return R.string.game_menu_framegen_unavailable_resolution
+        }
+        if (prefConfig.fps !in 1..FramegenRuntimePlanner.MAX_DOUBLING_INPUT_FPS &&
+            !FramegenSettings.isAdaptiveEnabled(prefs)
+        ) {
+            return R.string.game_menu_framegen_unavailable_generic
         }
         if (!pyrowaveSelected && (decoderRenderer?.isDolbyVisionActive() == true ||
             (dolbyVisionRequestedForSession && framegenCapture == null))) {
@@ -4332,6 +4430,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
                     runOnUiThread {
                         if (framegenSurfaceGeneration.get() == generation) {
                             setFramegenLiveMode(enabled = false, multiplierMode = null)
+                            activeGameMenu?.refreshFramegenStateIfShowing()
                             Toast.makeText(this, R.string.toast_framegen_live_switch_failed, Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -5499,7 +5598,12 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
     }
 
     fun refreshDisplayPosition() {
-        DisplayPositionManager(this, prefConfig, streamView).refreshDisplayPosition(surfaceCreated)
+        DisplayPositionManager(
+            this,
+            prefConfig,
+            streamView,
+            mirrorView = if (::framegenView.isInitialized) framegenView else null
+        ).refreshDisplayPosition(surfaceCreated)
     }
 
     val activeStreamView: StreamView?
