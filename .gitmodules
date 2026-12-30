@@ -9,7 +9,7 @@
 [submodule "third-party/pyrowave"]
 	path = third-party/pyrowave
 	url = https://github.com/KafuuChino657/pyrowave.git
-	branch = fix/mali-texel-buffer-fallback
+	branch = hotfix/xring7-pr5
 [submodule "framegen/src/main/cpp/zerofg"]
 	path = framegen/src/main/cpp/zerofg
 	url = https://github.com/ZeroFGLabs/ZeroFG.git
