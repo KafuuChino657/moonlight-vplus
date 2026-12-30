@@ -12,6 +12,8 @@
 #include "extract/extract.hpp"
 #include "extract/trans.hpp"
 #include "fsr_upscaler.hpp"
+#include "pyrowave_hdr_metadata.h"
+#include "pyrowave_hdr_presentation.hpp"
 
 #include "yuv_to_rgba.comp.spv.h"
 #include "yuv_to_rgba16f.comp.spv.h"
@@ -52,6 +54,9 @@ namespace {
 constexpr int32_t kHdrModeSdr = 0;
 constexpr int32_t kHdrModeHdr10 = 1;
 constexpr int32_t kHdrModeHlg = 2;
+
+constexpr int32_t kSwapchainModeMailbox = 0;
+constexpr int32_t kSwapchainModeFifo = 1;
 
 constexpr int32_t kDataspaceSrgbFull = static_cast<int32_t>(ADATASPACE_SRGB);
 constexpr int32_t kDataspaceBt2020HlgFull = static_cast<int32_t>(ADATASPACE_BT2020_HLG);
@@ -133,6 +138,8 @@ struct VulkanContext {
     bool surfaceExtensionsEnabled{false};
     bool swapchainExtensionEnabled{false};
     bool colorSpaceExtensionEnabled{false};
+    bool hdrMetadataExtensionEnabled{false};
+    PFN_vkSetHdrMetadataEXT setHdrMetadataExt{nullptr};
     bool displayTimingEnabled{false};
     bool timestampQueriesSupported{false};
     float timestampPeriodNs{0.0F};
@@ -428,7 +435,10 @@ std::atomic<int32_t> g_backend{static_cast<int32_t>(Backend::kZeroFg)};
 std::atomic<bool> g_hdrEnabled{false};
 std::atomic<int32_t> g_hdrMode{kHdrModeSdr};
 std::atomic<bool> g_hdrFullRange{false};
+std::atomic<int32_t> g_sdrSwapchainMode{kSwapchainModeMailbox};
+std::atomic<int32_t> g_hdrSwapchainMode{kSwapchainModeMailbox};
 std::mutex g_contextMutex;
+moonlight::pyrowave::hdr_static_snapshot g_hdrMetadataSnapshot{};
 std::mutex g_vkQueueMutex; // Leaf lock: serializes vkQueueSubmit and vkQueuePresentKHR on g_vk->queue.
 std::unique_ptr<VulkanContext> g_vk;
 std::unique_ptr<ContextResources> g_context;
@@ -461,6 +471,7 @@ struct SwapchainState {
     VkPresentModeKHR presentMode{VK_PRESENT_MODE_FIFO_KHR};
     bool supportsStorage{false};
     bool supportsTransferDst{false};
+    bool hdrMetaApplied{false};
     bool needsRecreate{false};
     bool failedForWindow{false};
     uint32_t minImageCount{0};
@@ -1931,6 +1942,10 @@ std::unique_ptr<VulkanContext> buildVulkanContext() {
         enabledDeviceExts.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
         ctx->displayTimingEnabled = true;
     }
+    if (hasDeviceExtension(ctx->physicalDevice, VK_EXT_HDR_METADATA_EXTENSION_NAME)) {
+        enabledDeviceExts.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+        ctx->hdrMetadataExtensionEnabled = true;
+    }
 
     const VkDeviceCreateInfo deviceCi{
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -1948,6 +1963,10 @@ std::unique_ptr<VulkanContext> buildVulkanContext() {
         throw std::runtime_error("vkCreateDevice (long-lived) failed");
     }
     volkLoadDevice(ctx->device);
+    if (ctx->hdrMetadataExtensionEnabled) {
+        ctx->setHdrMetadataExt = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(
+            vkGetDeviceProcAddr(ctx->device, "vkSetHdrMetadataEXT"));
+    }
 
     vkGetDeviceQueue(ctx->device, ctx->queueFamilyIndex, 0, &ctx->queue);
 
@@ -1971,7 +1990,7 @@ std::unique_ptr<VulkanContext> buildVulkanContext() {
         ctx->timestampPeriodNs = props.limits.timestampPeriod;
     }
     LOGI("stage3.3a: long-lived VkDevice ready gpu=\"%s\" qf=%u driver=0x%x apiVer=%u.%u.%u effVer=%u.%u.%u "
-         "sync2=%d extFmt=%d fp16=%d subgroup=%u(ops=0x%x) surfaceExt=%d swapchainExt=%d colorSpaceExt=%d displayTiming=%d tsQuery=%d",
+         "sync2=%d extFmt=%d fp16=%d subgroup=%u(ops=0x%x) surfaceExt=%d swapchainExt=%d colorSpaceExt=%d hdrMetaExt=%d displayTiming=%d tsQuery=%d",
          props.deviceName, ctx->queueFamilyIndex, props.driverVersion,
          VK_VERSION_MAJOR(props.apiVersion),
          VK_VERSION_MINOR(props.apiVersion),
@@ -1987,6 +2006,7 @@ std::unique_ptr<VulkanContext> buildVulkanContext() {
          static_cast<int>(ctx->surfaceExtensionsEnabled),
          static_cast<int>(ctx->swapchainExtensionEnabled),
          static_cast<int>(ctx->colorSpaceExtensionEnabled),
+         static_cast<int>(ctx->setHdrMetadataExt != nullptr),
          static_cast<int>(ctx->displayTimingEnabled),
          static_cast<int>(ctx->timestampQueriesSupported));
 
@@ -2148,23 +2168,37 @@ bool ensureContextBootstrapped(AHardwareBuffer* decoderAhb, int width, int heigh
         decoderDesc.width,
         decoderDesc.height);
 
+    const int32_t desiredHdrMode = g_hdrMode.load(std::memory_order_acquire);
+    const bool desiredHdrFullRange = g_hdrFullRange.load(std::memory_order_acquire);
+    const bool desiredHdrPassthrough =
+        g_hdrEnabled.load(std::memory_order_acquire) && desiredHdrMode != kHdrModeSdr;
+
     if (stateAfterLock == ContextBootState::kReady) {
         if (g_context != nullptr &&
             g_context->width == desiredFgExtent.width &&
             g_context->height == desiredFgExtent.height &&
             g_context->presentWidth == streamWidth &&
-            g_context->presentHeight == streamHeight) {
+            g_context->presentHeight == streamHeight &&
+            g_context->hdrPassthrough == desiredHdrPassthrough &&
+            g_context->hdrMode == desiredHdrMode &&
+            g_context->hdrFullRange == desiredHdrFullRange) {
             g_appliedTuningEpoch.store(tuningEpochLocked, std::memory_order_release);
             return true;
         }
         LOGI("stage3.2 hot-rebuild: fgExtent %ux%u -> %ux%u present=%ux%u -> %ux%u "
-             "internalWidth=%d targetFps=%d",
+             "hdr=%d/%d/%d -> %d/%d/%d internalWidth=%d targetFps=%d",
              g_context != nullptr ? g_context->width : 0U,
              g_context != nullptr ? g_context->height : 0U,
              desiredFgExtent.width, desiredFgExtent.height,
              g_context != nullptr ? g_context->presentWidth : 0U,
              g_context != nullptr ? g_context->presentHeight : 0U,
              streamWidth, streamHeight,
+             g_context != nullptr ? static_cast<int>(g_context->hdrPassthrough) : 0,
+             g_context != nullptr ? g_context->hdrMode : 0,
+             g_context != nullptr ? static_cast<int>(g_context->hdrFullRange) : 0,
+             static_cast<int>(desiredHdrPassthrough),
+             desiredHdrMode,
+             static_cast<int>(desiredHdrFullRange),
              g_internalFramegenWidth.load(std::memory_order_acquire),
              g_outputFrameRate.load(std::memory_order_acquire));
 
@@ -2240,31 +2274,40 @@ bool ensureContextBootstrapped(AHardwareBuffer* decoderAhb, int width, int heigh
         resources->hdrMode = hdrMode;
         resources->hdrFullRange = hdrFullRange;
         resources->hdrPassthrough =
-            !useZeroFg &&
             g_hdrEnabled.load(std::memory_order_acquire) &&
             hdrMode != kHdrModeSdr;
-        if (useZeroFg && g_hdrEnabled.load(std::memory_order_acquire) && hdrMode != kHdrModeSdr) {
-            throw std::runtime_error("ZeroFG MVP supports SDR only");
-        }
         resources->presentAhbFormat = resources->ahbFormat;
         resources->presentVkFormat = resources->vkFormat;
         if (resources->hdrPassthrough) {
-            resources->ahbFormat = AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT;
-            resources->vkFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
             resources->windowDataspace = hdrDataspaceForMode(hdrMode, hdrFullRange);
-            if (kPreferHdrRgb10Present) {
+            if (useZeroFg) {
+                resources->ahbFormat = AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM;
+                resources->vkFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
                 resources->presentAhbFormat = AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM;
                 resources->presentVkFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
                 resources->windowFormat =
                     static_cast<int32_t>(AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM);
                 resources->bytesPerPixel = 4;
             } else {
-                resources->presentAhbFormat = resources->ahbFormat;
-                resources->presentVkFormat = resources->vkFormat;
-                resources->windowFormat = WINDOW_FORMAT_RGBA_FP16;
-                resources->bytesPerPixel = 8;
+                resources->ahbFormat = AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT;
+                resources->vkFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+                if (kPreferHdrRgb10Present) {
+                    resources->presentAhbFormat = AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM;
+                    resources->presentVkFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+                    resources->windowFormat =
+                        static_cast<int32_t>(AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM);
+                    resources->bytesPerPixel = 4;
+                } else {
+                    resources->presentAhbFormat = resources->ahbFormat;
+                    resources->presentVkFormat = resources->vkFormat;
+                    resources->windowFormat = WINDOW_FORMAT_RGBA_FP16;
+                    resources->bytesPerPixel = 8;
+                }
             }
         }
+        const VkFormat fsrMidFormat = resources->hdrPassthrough
+            ? VK_FORMAT_R16G16B16A16_SFLOAT
+            : VK_FORMAT_R8G8B8A8_UNORM;
         if (decoderDesc.width > 0 && streamWidth > 0) {
             resources->srcUvScaleX = std::min(
                 1.0F,
@@ -2285,7 +2328,7 @@ bool ensureContextBootstrapped(AHardwareBuffer* decoderAhb, int width, int heigh
         resources->outputs.emplace_back(
             allocateOwnedColorAhb(ctxWidth, ctxHeight, resources->ahbFormat));
         const auto allocateEnd = std::chrono::steady_clock::now();
-        LOGI("stage3.2 bootstrap timing: allocateOwnedAhb=%lldms total=%lldms fg=%ux%u present=%ux%u hdrPass=%d hdrMode=%d fullRange=%d dataspace=0x%x vkFmt=%d ahbFmt=0x%x presentVkFmt=%d presentAhbFmt=0x%x bpp=%u",
+        LOGI("stage3.2 bootstrap timing: allocateOwnedAhb=%lldms total=%lldms fg=%ux%u present=%ux%u hdrPass=%d hdrMode=%d fullRange=%d dataspace=0x%x vkFmt=%d ahbFmt=0x%x presentVkFmt=%d presentAhbFmt=0x%x fsrMidFmt=%d bpp=%u",
              static_cast<long long>(elapsedMs(allocateStart, allocateEnd)),
              static_cast<long long>(elapsedMs(bootStart, allocateEnd)),
              ctxWidth, ctxHeight,
@@ -2298,6 +2341,7 @@ bool ensureContextBootstrapped(AHardwareBuffer* decoderAhb, int width, int heigh
              resources->ahbFormat,
              static_cast<int>(resources->presentVkFormat),
              resources->presentAhbFormat,
+             static_cast<int>(fsrMidFormat),
              resources->bytesPerPixel);
 
         if (useZeroFg) {
@@ -2408,7 +2452,7 @@ bool ensureContextBootstrapped(AHardwareBuffer* decoderAhb, int width, int heigh
                 g_vk->memProps,
                 resources->presentWidth,
                 resources->presentHeight,
-                resources->vkFormat);
+                fsrMidFormat);
             resources->fsrIntermediateImage = fsrIntermediate.image;
             resources->fsrIntermediateMemory = fsrIntermediate.memory;
             resources->fsrIntermediateView = fsrIntermediate.view;
@@ -2422,12 +2466,15 @@ bool ensureContextBootstrapped(AHardwareBuffer* decoderAhb, int width, int heigh
         // 留到 iii.b 接到首帧时再建）。
         const auto shaderModuleStart = std::chrono::steady_clock::now();
         {
-            const size_t shaderSize = resources->hdrPassthrough
-                ? k_yuv_to_rgba16f_spv_size
-                : k_yuv_to_rgba_spv_size;
-            const uint32_t* shaderCode = resources->hdrPassthrough
-                ? k_yuv_to_rgba16f_spv
-                : k_yuv_to_rgba_spv;
+            size_t shaderSize = k_yuv_to_rgba_spv_size;
+            const uint32_t* shaderCode = k_yuv_to_rgba_spv;
+            if (resources->vkFormat == VK_FORMAT_R16G16B16A16_SFLOAT) {
+                shaderSize = k_yuv_to_rgba16f_spv_size;
+                shaderCode = k_yuv_to_rgba16f_spv;
+            } else if (resources->vkFormat == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+                shaderSize = k_yuv_to_rgb10a2_spv_size;
+                shaderCode = k_yuv_to_rgb10a2_spv;
+            }
             VkShaderModuleCreateInfo smCi{
                 .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                 .pNext = nullptr,
@@ -2455,7 +2502,7 @@ bool ensureContextBootstrapped(AHardwareBuffer* decoderAhb, int width, int heigh
             }
         }
         {
-            const auto shader = FsrUpscaler::easuShaderForIntermediateFormat(resources->vkFormat);
+            const auto shader = FsrUpscaler::easuShaderForIntermediateFormat(fsrMidFormat);
             VkShaderModuleCreateInfo smCi{
                 .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                 .pNext = nullptr,
@@ -2619,7 +2666,45 @@ void destroySwapchainResourcesLocked(VkDevice device) {
     g_swapchain.windowHeight = 0;
     g_swapchain.supportsStorage = false;
     g_swapchain.supportsTransferDst = false;
+    g_swapchain.hdrMetaApplied = false;
     g_swapchain.needsRecreate = false;
+}
+
+void applySwapchainHdrMetadataLocked(const char* reason) {
+    if (g_vk == nullptr || g_context == nullptr || g_swapchain.swapchain == VK_NULL_HANDLE) {
+        return;
+    }
+    if (!g_context->hdrPassthrough || g_context->hdrMode != kHdrModeHdr10) {
+        g_swapchain.hdrMetaApplied = false;
+        return;
+    }
+    if (g_vk->setHdrMetadataExt == nullptr) {
+        g_swapchain.hdrMetaApplied = false;
+        LOGW("stage3.3c: HDR10 metadata skipped (%s): VK_EXT_hdr_metadata unavailable", reason);
+        return;
+    }
+    if (!g_hdrMetadataSnapshot.enabled || !g_hdrMetadataSnapshot.valid) {
+        g_swapchain.hdrMetaApplied = false;
+        LOGI("stage3.3c: HDR10 metadata skipped (%s): enabled=%d valid=%d",
+             reason,
+             static_cast<int>(g_hdrMetadataSnapshot.enabled),
+             static_cast<int>(g_hdrMetadataSnapshot.valid));
+        return;
+    }
+    const bool applied = moonlight::pyrowave::apply_swapchain_hdr_metadata(
+        g_vk->device,
+        g_swapchain.swapchain,
+        g_vk->setHdrMetadataExt,
+        g_hdrMetadataSnapshot.metadata);
+    g_swapchain.hdrMetaApplied = applied;
+    LOGI("stage3.3c: HDR10 metadata applied=%d reason=%s "
+         "maxLum=%.1f minLum=%.4f maxCLL=%.1f maxFALL=%.1f",
+         static_cast<int>(applied),
+         reason,
+         g_hdrMetadataSnapshot.metadata.max_display_luminance,
+         g_hdrMetadataSnapshot.metadata.min_display_luminance,
+         g_hdrMetadataSnapshot.metadata.max_content_light_level,
+         g_hdrMetadataSnapshot.metadata.max_frame_average_light_level);
 }
 
 void destroySwapchainLocked(bool clearFailedFlag) {
@@ -2936,16 +3021,36 @@ bool ensureSwapchainLocked() {
         }
     }
 
-    const std::string modePref = readPresentModePreference();
+    const std::string modePrefRaw = readPresentModePreference();
+    const bool propOverride = !modePrefRaw.empty() && modePrefRaw != "auto";
+    std::string modePref = modePrefRaw;
     VkPresentModeKHR chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
-    if (modePref == "fifo") {
-        chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
-    } else if (modePref == "immediate") {
-        if (hasMode(VK_PRESENT_MODE_IMMEDIATE_KHR)) chosenPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-        else if (hasMode(VK_PRESENT_MODE_MAILBOX_KHR)) chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-    } else if (modePref == "mailbox" || modePref == "auto") {
-        if (hasMode(VK_PRESENT_MODE_MAILBOX_KHR)) chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-        else chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+    if (propOverride) {
+        if (modePrefRaw == "fifo") {
+            chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        } else if (modePrefRaw == "immediate") {
+            if (hasMode(VK_PRESENT_MODE_IMMEDIATE_KHR)) chosenPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+            else if (hasMode(VK_PRESENT_MODE_MAILBOX_KHR)) chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+        } else if (modePrefRaw == "mailbox") {
+            if (hasMode(VK_PRESENT_MODE_MAILBOX_KHR)) chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+            else chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        } else {
+            modePref = "prop-unknown-fallback-fifo";
+            chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        }
+    } else {
+        const bool isHdr = g_context->hdrPassthrough;
+        const int32_t configuredMode = isHdr
+            ? g_hdrSwapchainMode.load(std::memory_order_acquire)
+            : g_sdrSwapchainMode.load(std::memory_order_acquire);
+        if (configuredMode == kSwapchainModeMailbox) {
+            modePref = isHdr ? "hdr-pref:mailbox" : "sdr-pref:mailbox";
+            if (hasMode(VK_PRESENT_MODE_MAILBOX_KHR)) chosenPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+            else chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        } else {
+            modePref = isHdr ? "hdr-pref:fifo" : "sdr-pref:fifo";
+            chosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        }
     }
 
     VkExtent2D extent = caps.currentExtent;
@@ -2956,13 +3061,15 @@ bool ensureSwapchainLocked() {
             static_cast<uint32_t>(curWinH), caps.minImageExtent.height, caps.maxImageExtent.height);
     }
 
-    // For MAILBOX, allocate minImageCount + 6 images (e.g. 10 on phone, 11 on tablet,
-    // well below max=64) so 4x ZeroPacer batches have ample headroom above activeMult
-    // without hitting VK_TIMEOUT (MAILBOX overwrites pending frames, adding no FIFO lag).
-    // For FIFO, keep tighter headroom (+2) and enforce latency via maxInFlight.
-    const uint32_t desiredImages = (chosenPresentMode == VK_PRESENT_MODE_MAILBOX_KHR)
-        ? (caps.minImageCount + 6U)
-        : (g_context->usingZeroFg ? (caps.minImageCount + 2U) : std::max<uint32_t>(2U, caps.minImageCount));
+    // For ZeroFG under both FIFO and MAILBOX, allocate minImageCount + 6 images
+    // (e.g. 10 on phone, 11 on tablet, well below max=64) so 4x ZeroPacer batches
+    // have ample headroom above activeMult without hitting VK_TIMEOUT or self-deadlocking
+    // on deferred batch tokens. Extra images stay in g_vkPresentQueue paced by ZeroPacer
+    // rather than piling up in SurfaceFlinger.
+    const uint32_t desiredImages =
+        (chosenPresentMode == VK_PRESENT_MODE_MAILBOX_KHR || g_context->usingZeroFg)
+            ? (caps.minImageCount + 6U)
+            : std::max<uint32_t>(2U, caps.minImageCount);
     uint32_t imageCount = desiredImages;
     if (caps.maxImageCount != 0) {
         imageCount = std::min(imageCount, caps.maxImageCount);
@@ -3077,10 +3184,12 @@ bool ensureSwapchainLocked() {
     g_outputWindowHintedFps = 0;
     applyOutputWindowHintsLocked(false);
     ensureSwapchainRcasDescriptorsLocked();
+    applySwapchainHdrMetadataLocked("swapchain-ready");
 
     LOGI("stage3.3c: swapchain ready epoch=%llu fmt=%d cs=%d extent=%ux%u win=%ux%u "
          "imgs=%u(min=%u,max=%u) mode=%s(pref=%s,avail=[%s]) preTransform=0x%x(cur=0x%x) "
-         "alpha=0x%x storage=%d transferDst=%d displayTiming=%d rcasDirect=%d",
+         "alpha=0x%x storage=%d transferDst=%d displayTiming=%d rcasDirect=%d "
+         "hdrPass=%d hdrMode=%d fullRange=%d hdrMetaApplied=%d",
          static_cast<unsigned long long>(g_swapchain.epoch),
          static_cast<int>(selected.format),
          static_cast<int>(selected.colorSpace),
@@ -3096,7 +3205,11 @@ bool ensureSwapchainLocked() {
          static_cast<int>(supportsStorage),
          static_cast<int>(supportsTransferDst),
          static_cast<int>(g_vk->displayTimingEnabled),
-         static_cast<int>(!g_swapchain.rcasDsSets.empty()));
+         static_cast<int>(!g_swapchain.rcasDsSets.empty()),
+         static_cast<int>(g_context->hdrPassthrough),
+         g_context->hdrMode,
+         static_cast<int>(g_context->hdrFullRange),
+         static_cast<int>(g_swapchain.hdrMetaApplied));
     return true;
 }
 
@@ -3242,6 +3355,26 @@ void setZeroPacerEnabled(bool enabled) {
     }
 }
 
+void setSwapchainPresentModes(int32_t sdrMode, int32_t hdrMode) {
+    const int32_t clampedSdr =
+        sdrMode == kSwapchainModeFifo ? kSwapchainModeFifo : kSwapchainModeMailbox;
+    const int32_t clampedHdr =
+        hdrMode == kSwapchainModeFifo ? kSwapchainModeFifo : kSwapchainModeMailbox;
+    std::lock_guard<std::mutex> lock(g_contextMutex);
+    const int32_t prevSdr = g_sdrSwapchainMode.exchange(clampedSdr, std::memory_order_acq_rel);
+    const int32_t prevHdr = g_hdrSwapchainMode.exchange(clampedHdr, std::memory_order_acq_rel);
+    if (prevSdr != clampedSdr || prevHdr != clampedHdr) {
+        LOGI("setSwapchainPresentModes: sdr=%s->%s hdr=%s->%s",
+             prevSdr == kSwapchainModeFifo ? "FIFO" : "MAILBOX",
+             clampedSdr == kSwapchainModeFifo ? "FIFO" : "MAILBOX",
+             prevHdr == kSwapchainModeFifo ? "FIFO" : "MAILBOX",
+             clampedHdr == kSwapchainModeFifo ? "FIFO" : "MAILBOX");
+        if (g_swapchain.swapchain != VK_NULL_HANDLE) {
+            g_swapchainNeedsRecreate.store(true, std::memory_order_release);
+        }
+    }
+}
+
 std::string probeZeroFgSelfTest() {
     try {
         if (volkInitialize() != VK_SUCCESS) {
@@ -3276,19 +3409,46 @@ void setHdrMode(int32_t mode, bool fullRange) {
         mode == kHdrModeHlg ? kHdrModeHlg :
         mode == kHdrModeHdr10 ? kHdrModeHdr10 :
         kHdrModeSdr;
+    std::lock_guard<std::mutex> lock(g_contextMutex);
     const int32_t prevMode = g_hdrMode.exchange(clampedMode, std::memory_order_acq_rel);
     const bool enabled = clampedMode != kHdrModeSdr;
     const bool prevEnabled = g_hdrEnabled.exchange(enabled, std::memory_order_acq_rel);
     const bool clampedFullRange = enabled && fullRange;
     const bool prevFullRange = g_hdrFullRange.exchange(clampedFullRange, std::memory_order_acq_rel);
+    if (!enabled) {
+        g_hdrMetadataSnapshot.update(false, nullptr, 0);
+        g_swapchain.hdrMetaApplied = false;
+    }
     if (prevMode != clampedMode ||
         prevEnabled != enabled ||
         prevFullRange != clampedFullRange) {
-        LOGI("setHdrMode: %d -> %d enabled=%d fullRange=%d (effective on next bootstrap)",
+        g_tuningEpoch.fetch_add(1, std::memory_order_release);
+        LOGI("setHdrMode: %d -> %d enabled=%d fullRange=%d (triggering hot-rebuild if active)",
              prevMode,
              clampedMode,
              static_cast<int>(enabled),
              static_cast<int>(clampedFullRange));
+    }
+}
+
+void setHdrMetadata(const uint8_t* bytes, size_t size) {
+    std::lock_guard<std::mutex> lock(g_contextMutex);
+    const bool hdrEnabled = g_hdrEnabled.load(std::memory_order_acquire);
+    if (bytes == nullptr || size == 0) {
+        g_hdrMetadataSnapshot.update(false, nullptr, 0);
+        g_swapchain.hdrMetaApplied = false;
+        LOGI("setHdrMetadata: cleared bytes=%zu hdrEnabled=%d",
+             size, static_cast<int>(hdrEnabled));
+        return;
+    }
+    const auto update = g_hdrMetadataSnapshot.update(hdrEnabled, bytes, size);
+    LOGI("setHdrMetadata: update=%d bytes=%zu hdrEnabled=%d valid=%d",
+         static_cast<int>(update),
+         size,
+         static_cast<int>(hdrEnabled),
+         static_cast<int>(g_hdrMetadataSnapshot.valid));
+    if (update == moonlight::pyrowave::hdr_snapshot_update::accepted) {
+        applySwapchainHdrMetadataLocked("metadata-update");
     }
 }
 
@@ -4724,15 +4884,40 @@ bool submitGpuFrameToSwapchainLocked(SwapchainFrameKind kind,
         : 1U;
     uint32_t maxInFlight = std::max<uint32_t>(2U, rawHeadroom);
     if (g_swapchain.presentMode == VK_PRESENT_MODE_FIFO_KHR) {
-        const uint32_t activeMult = static_cast<uint32_t>(
-            std::max(1, g_activeMultiplier.load(std::memory_order_acquire)));
-        maxInFlight = std::min<uint32_t>(maxInFlight, std::max<uint32_t>(2U, activeMult));
+        const uint32_t activeMult = std::max<uint32_t>(
+            1U,
+            static_cast<uint32_t>(g_activeMultiplier.load(std::memory_order_acquire)));
+        maxInFlight = std::max<uint32_t>(
+            2U,
+            std::min<uint32_t>(rawHeadroom, std::max<uint32_t>(4U, activeMult + 2U)));
     }
     g_swapchainMaxInFlight.store(maxInFlight, std::memory_order_release);
     int64_t acqBackpressureMs = 0;
     {
+        bool needFlushDeferred = false;
+        {
+            std::lock_guard<std::mutex> pLock(g_presentMutex);
+            needFlushDeferred = (g_inFlightAcquired >= maxInFlight) &&
+                                outDeferredTokens != nullptr &&
+                                !outDeferredTokens->empty();
+        }
+        if (needFlushDeferred) {
+            ensurePresenterThreadLocked();
+            {
+                std::lock_guard<std::mutex> pLock(g_presentMutex);
+                for (auto& tok : *outDeferredTokens) {
+                    g_vkPresentQueue.emplace_back(std::move(tok));
+                }
+                outDeferredTokens->clear();
+                const size_t qDepth = g_vkPresentQueue.size() + g_presentQueue.size();
+                g_statsQueueDepth.store(static_cast<int32_t>(qDepth), std::memory_order_release);
+            }
+            g_presentCv.notify_one();
+        }
+
         std::unique_lock<std::mutex> pLock(g_presentMutex);
-        if (g_inFlightAcquired >= maxInFlight) {
+        if (g_inFlightAcquired >= maxInFlight &&
+            (!g_vkPresentQueue.empty() || !g_presentQueue.empty())) {
             const auto bpStart = std::chrono::steady_clock::now();
             const uint64_t waitEpoch = g_swapchain.epoch;
             g_presentSlotCv.wait_for(pLock, std::chrono::milliseconds(35), [&] {

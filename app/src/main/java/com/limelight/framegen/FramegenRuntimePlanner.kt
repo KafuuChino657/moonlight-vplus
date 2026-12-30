@@ -12,6 +12,8 @@ data class FramegenRuntimeConfig(
     val multiplierMode: String,
     val multiplierModeCode: Int,
     val zeroPacerEnabled: Boolean,
+    val sdrPresentModeCode: Int,
+    val hdrPresentModeCode: Int,
     val losslessDllPath: String,
     val inputFps: Int,
     val presentationFps: Int,
@@ -93,8 +95,30 @@ object FramegenRuntimePlanner {
         inputHdrMode: Int,
         inputHdrFullRange: Boolean,
         maxDisplayFps: Int = FramegenSettings.MAX_PRESENTATION_FPS
+    ): FramegenRuntimeConfig? = buildConfigForStream(
+        prefs = prefs,
+        width = width,
+        height = height,
+        inputFps = inputFps,
+        inputHdrEnabled = inputHdrEnabled,
+        inputHdrMode = inputHdrMode,
+        inputHdrFullRange = inputHdrFullRange,
+        maxDisplayFps = maxDisplayFps,
+        isReady = ready(prefs)
+    )
+
+    internal fun buildConfigForStream(
+        prefs: SharedPreferences,
+        width: Int,
+        height: Int,
+        inputFps: Int,
+        inputHdrEnabled: Boolean,
+        inputHdrMode: Int,
+        inputHdrFullRange: Boolean,
+        maxDisplayFps: Int = FramegenSettings.MAX_PRESENTATION_FPS,
+        isReady: Boolean = ready(prefs)
     ): FramegenRuntimeConfig? {
-        if (!ready(prefs)) {
+        if (!isReady) {
             return null
         }
 
@@ -113,13 +137,6 @@ object FramegenRuntimePlanner {
         }
 
         val useZeroFg = FramegenSettings.isZeroFgBackend(prefs)
-        if (useZeroFg && inputHdrEnabled) {
-            LimeLog.warning(
-                "ZeroFG MVP supports SDR only; disabling framegen for HDR stream " +
-                    "(hdrMode=$inputHdrMode)"
-            )
-            return null
-        }
 
         val dllPath = if (useZeroFg) {
             ""
@@ -130,6 +147,8 @@ object FramegenRuntimePlanner {
         val multiplierMode = FramegenSettings.multiplierMode(prefs)
         val multiplierModeCode = FramegenSettings.multiplierModeCode(multiplierMode)
         val zeroPacerEnabled = FramegenSettings.isZeroPacerEnabled(prefs)
+        val sdrPresentModeCode = FramegenSettings.sdrPresentModeCode(prefs)
+        val hdrPresentModeCode = FramegenSettings.hdrPresentModeCode(prefs)
 
         return FramegenRuntimeConfig(
             backend = FramegenSettings.selectedBackend(prefs),
@@ -137,9 +156,20 @@ object FramegenRuntimePlanner {
             multiplierMode = multiplierMode,
             multiplierModeCode = multiplierModeCode,
             zeroPacerEnabled = zeroPacerEnabled,
+            sdrPresentModeCode = sdrPresentModeCode,
+            hdrPresentModeCode = hdrPresentModeCode,
             losslessDllPath = dllPath,
             inputFps = inputFps,
-            presentationFps = presentationFps(prefs, inputFps, maxDisplayFps),
+            presentationFps = if (regularEnabled) {
+                computePresentationFps(
+                    inputFps = inputFps,
+                    useZeroFg = useZeroFg,
+                    multiplierMode = FramegenSettings.multiplierMode(prefs),
+                    maxDisplayFps = maxDisplayFps
+                )
+            } else {
+                inputFps
+            },
             inputHdrEnabled = inputHdrEnabled,
             // Framegen carries static transfer characteristics only. HDR10+ therefore uses
             // the same PQ mode as HDR10 while dynamic metadata remains on the direct path.

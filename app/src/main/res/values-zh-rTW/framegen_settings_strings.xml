@@ -24,10 +24,16 @@
     <string name="game_menu_framegen_4x">4×</string>
     <string name="game_menu_framegen_adaptive">自適應</string>
     <string name="game_menu_framegen_unavailable_generic">目前裝置不支援幀生成</string>
-    <string name="game_menu_framegen_unavailable_hdr">無法使用：ZeroFG 暫僅支援 SDR 串流</string>
+    <string name="game_menu_framegen_unavailable_hdr">杜比視界直出暫不支援中途開啟幀生成，請切至 HDR10/HLG 或先開啟幀生成後重連</string>
     <string name="game_menu_framegen_unavailable_pyrowave">無法使用：PyroWave 解碼器暫不支援</string>
     <string name="game_menu_framegen_unavailable_resolution">無法使用：目前解析度超過擷取上限</string>
     <string name="game_menu_framegen_unavailable_dll">無法使用：需開發者解鎖並選擇 Lossless.dll</string>
     <string name="game_menu_framegen_unavailable_unlock">無法使用：需先開啟開發者解鎖</string>
     <string name="toast_framegen_live_switch_failed">即時切換幀生成失敗</string>
+    <string name="title_framegen_sdr_present_mode">SDR Vulkan 呈遞模式</string>
+    <string name="summary_framegen_sdr_present_mode">SDR 幀生成時的交換鏈呈遞模式。MAILBOX 延遲最低，FIFO 嚴格對齊 VSync。</string>
+    <string name="title_framegen_hdr_present_mode">HDR Vulkan 呈遞模式</string>
+    <string name="summary_framegen_hdr_present_mode">HDR 幀生成時的交換鏈呈遞模式。預設使用 MAILBOX 低延遲；如部分平板出現卡頓、掉幀或異常鎖 80 幀，可切換為 FIFO。</string>
+    <string name="framegen_swapchain_mode_mailbox">MAILBOX（低延遲）</string>
+    <string name="framegen_swapchain_mode_fifo">FIFO（VSync 穩幀）</string>
 </resources>
