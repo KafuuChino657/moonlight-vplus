@@ -3484,19 +3484,21 @@ class GameMenu(
             resetContentDescription = getString(R.string.game_menu_pan_zoom_reset)
         ))
 
-        normalOptions.add(MenuOption(
-            label = getString(R.string.game_menu_stylus_mapping_mode).trim(),
-            isWithGameFocus = false,
-            runnable = Runnable { showStylusMappingModeSheet() },
-            iconKey = "mouse_mode",
-            isShowIcon = true,
-            isKeepDialog = true,
-            subtitle = game.getString(
-                R.string.game_menu_stylus_mapping_current,
-                getString(stylusMappingModeLabelRes(game.prefConfig.stylusMappingMode))
-            ),
-            showChevron = true
-        ))
+        if (game.prefConfig.showStylusModeInMenu) {
+            normalOptions.add(MenuOption(
+                label = getString(R.string.game_menu_stylus_mapping_mode).trim(),
+                isWithGameFocus = false,
+                runnable = Runnable { showStylusMappingModeSheet() },
+                iconKey = "mouse_mode",
+                isShowIcon = true,
+                isKeepDialog = true,
+                subtitle = game.getString(
+                    R.string.game_menu_stylus_mapping_current,
+                    getString(stylusMappingModeLabelRes(game.prefConfig.stylusMappingMode))
+                ),
+                showChevron = true
+            ))
+        }
 
         val framegenState = game.getFramegenMenuState()
         val framegenSubtitle = if (!framegenState.available &&

@@ -463,6 +463,8 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
     @Volatile
     private var framegenLiveDisabledInSession = false
     @Volatile
+    private var framegenPureUpscaleActive = false
+    @Volatile
     private var pyrowaveFramegenActive = false
     @Volatile
     private var receivedFirstVideoFrame = false
@@ -618,7 +620,9 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         )
         prefConfig = PreferenceConfiguration.readPreferences(this, initialTargetDisplay)
         // Sync Turnip/Vulkan driver configuration before any PyroWave/Framegen probe runs.
-        FramegenVulkanDriverManager.syncToNative(this, defaultPreferences())
+        val initialPrefs = defaultPreferences()
+        FramegenVulkanDriverManager.syncToNative(this, initialPrefs)
+        syncGlobalUpscaleSettingsToNative(initialPrefs)
         val stylusHelper = XiaomiStylusHelper(this)
         xiaomiStylusHelper = stylusHelper
         xiaomiStylusGestureHandler = XiaomiStylusGestureHandler(this, stylusHelper)
@@ -1148,6 +1152,27 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
     private fun isExternalDisplayActive(): Boolean =
         ::targetDisplayResolver.isInitialized && targetDisplayResolver.isExternalDisplaySelected()
 
+    private fun computeTargetContentSize(
+        streamWidth: Int = prefConfig.width,
+        streamHeight: Int = prefConfig.height
+    ): Pair<Int, Int> {
+        val screenSize = Point()
+        currentTargetDisplay.getRealSize(screenSize)
+        return FramegenRuntimePlanner.computeContentDisplaySize(
+            streamWidth = streamWidth,
+            streamHeight = streamHeight,
+            screenWidth = screenSize.x,
+            screenHeight = screenSize.y,
+            stretchVideo = prefConfig.stretchVideo
+        )
+    }
+
+    private fun isMediaCodecDolbyVisionActive(): Boolean =
+        prefConfig.enableHdr && (
+            HdrModePolicy.isDolbyVisionMode(prefConfig.hdrMode) ||
+                decoderRenderer?.isDolbyVisionActive() == true
+            )
+
     private fun shouldUseFramegen(prefs: SharedPreferences = defaultPreferences()): Boolean {
         if (framegenLiveDisabledInSession || isExternalDisplayActive()) {
             return false
@@ -1166,8 +1191,22 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             if (!allowed) {
                 return false
             }
+            return FramegenRuntimePlanner.shouldUse(prefs, prefConfig.width, prefConfig.height, prefConfig.fps)
         }
-        return FramegenRuntimePlanner.shouldUse(prefs, prefConfig.width, prefConfig.height, prefConfig.fps)
+        if (FramegenRuntimePlanner.shouldUse(prefs, prefConfig.width, prefConfig.height, prefConfig.fps)) {
+            return true
+        }
+        if (isMediaCodecDolbyVisionActive()) {
+            return false
+        }
+        val (contentW, contentH) = computeTargetContentSize()
+        return FramegenRuntimePlanner.shouldUsePureUpscale(
+            prefs,
+            prefConfig.width,
+            prefConfig.height,
+            contentW,
+            contentH
+        )
     }
 
     private fun maxDisplayRefreshRateFps(): Int {
@@ -1906,6 +1945,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         prefConfig.refreshHardwareTouchpadPreferencesFrom(latest)
         prefConfig.nativeTouchFingersToToggleKeyboard = latest.nativeTouchFingersToToggleKeyboard
         prefConfig.stylusMappingMode = latest.stylusMappingMode
+        prefConfig.showStylusModeInMenu = latest.showStylusModeInMenu
         if (::touchInputHandler.isInitialized) {
             touchInputHandler.setStylusMappingMode(latest.stylusMappingMode)
         }
@@ -2008,6 +2048,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             )
             prefConfig.nativeTouchFingersToToggleKeyboard = latest.nativeTouchFingersToToggleKeyboard
             prefConfig.stylusMappingMode = latest.stylusMappingMode
+            prefConfig.showStylusModeInMenu = latest.showStylusModeInMenu
             if (::touchInputHandler.isInitialized) {
                 touchInputHandler.setStylusMappingMode(latest.stylusMappingMode)
             }
@@ -3732,21 +3773,55 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         )
     }
 
+    private fun syncGlobalUpscaleSettingsToNative(prefs: SharedPreferences = defaultPreferences()) {
+        FramegenInterceptor.configureGlobalUpscaleEnabled(
+            FramegenSettings.isGlobalUpscaleEnabled(prefs)
+        )
+        FramegenInterceptor.configureUpscaleMode(
+            FramegenSettings.upscaleModeCode(prefs)
+        )
+    }
+
     private fun updateStreamViewSize(width: Int, height: Int, forceFixedSize: Boolean) {
         val screenSize = Point()
         currentTargetDisplay.getRealSize(screenSize)
 
         val exceedsScreenSize = width > screenSize.x || height > screenSize.y
         val useFixedSize = prefConfig.stretchVideo || (forceFixedSize && !exceedsScreenSize)
+        val prefs = defaultPreferences()
+        val pyrowaveSelected = prefConfig.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE
+        val pyrowaveWantsPhysicalSurface = pyrowaveSelected &&
+            FramegenSettings.isSpatialUpscalerSelected(prefs) &&
+            !PyrowaveFramegenPolicy.isNativeVividMode(prefConfig.hdrMode) &&
+            (FramegenSettings.isGlobalUpscaleEnabled(prefs) || shouldUseFramegen(prefs))
 
         if (useFixedSize) {
-            streamView.setDesiredAspectRatio(0.0)
-            streamView.holder.setFixedSize(width, height)
-            if (::framegenView.isInitialized) {
-                framegenView.setDesiredAspectRatio(0.0)
-                framegenView.holder.setFixedSize(width, height)
+            if (pyrowaveWantsPhysicalSurface) {
+                // Keep PyroWave's Vulkan swapchain at physical display content size so
+                // 1x/ZeroFG SGSR1/FSR1 actually upscales instead of being locked to stream size.
+                streamView.holder.setSizeFromLayout()
+                streamView.setDesiredAspectRatio(
+                    if (prefConfig.stretchVideo) 0.0 else width.toDouble() / height
+                )
+                streamView.requestLayout()
+                LimeLog.info(
+                    "PyroWave spatial upscale: keeping physical surface size for ${width}x${height} " +
+                        "(screen: ${screenSize.x}x${screenSize.y}, stretch=${prefConfig.stretchVideo})"
+                )
+            } else {
+                streamView.setDesiredAspectRatio(0.0)
+                streamView.holder.setFixedSize(width, height)
+                LimeLog.info("Set fixed surface size: ${width}x${height} (screen: ${screenSize.x}x${screenSize.y})")
             }
-            LimeLog.info("Set fixed surface size: ${width}x${height} (screen: ${screenSize.x}x${screenSize.y})")
+            if (::framegenView.isInitialized) {
+                // Never lock framegenView to stream fixed size: Vulkan swapchain must retain
+                // physical display content resolution so SGSR1/FSR1 actually upscales to panel pixels.
+                framegenView.holder.setSizeFromLayout()
+                framegenView.setDesiredAspectRatio(
+                    if (prefConfig.stretchVideo) 0.0 else width.toDouble() / height
+                )
+                framegenView.requestLayout()
+            }
         } else {
             if (exceedsScreenSize) {
                 LimeLog.info("Host resolution ${width}x${height} exceeds screen size ${screenSize.x}x${screenSize.y}, using aspect ratio scaling")
@@ -3802,6 +3877,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
 
     private fun prepareFramegenSurface(showEnabledToast: Boolean) {
         releaseFramegenCapture()
+        syncGlobalUpscaleSettingsToNative()
 
         if (isExternalDisplayActive()) {
             if (::framegenView.isInitialized) {
@@ -3812,6 +3888,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             return
         }
 
+        val (contentW, contentH) = computeTargetContentSize(prefConfig.width, prefConfig.height)
         val config = FramegenRuntimePlanner.configForStream(
             defaultPreferences(),
             prefConfig.width,
@@ -3820,11 +3897,18 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             framegenInputHdrEnabled,
             prefConfig.hdrMode,
             shouldUseFullRangeHdr(prefConfig.hdrMode),
-            maxDisplayRefreshRateFps()
+            maxDisplayRefreshRateFps(),
+            contentWidth = contentW,
+            contentHeight = contentH
         ) ?: return
+        val pyrowaveSelected = prefConfig.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE
+        if (config.pureUpscaleOnly && (pyrowaveSelected || isMediaCodecDolbyVisionActive())) {
+            framegenPureUpscaleActive = false
+            return
+        }
         applyFramegenConfig(config)
 
-        if (prefConfig.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE) {
+        if (pyrowaveSelected) {
             val allowed = PyrowaveFramegenPolicy.isAllowed(
                 useZeroFgBackend = FramegenSettings.isZeroFgBackend(defaultPreferences()),
                 isExternalDisplay = isExternalDisplayActive(),
@@ -3889,6 +3973,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         }
 
         framegenCapture = capture
+        framegenPureUpscaleActive = config.pureUpscaleOnly
         decoderRenderer?.framegenSurface = capture.surface
         updateFramegenViewFrameRateCategory(true)
         val gen = framegenSurfaceGeneration.incrementAndGet()
@@ -3898,9 +3983,10 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
 
         LimeLog.info(
             "Framegen capture armed ${prefConfig.width}x${prefConfig.height} " +
-                "fps=${config.presentationFps} hdrIn=${config.inputHdrEnabled}"
+                "fps=${config.presentationFps} hdrIn=${config.inputHdrEnabled} " +
+                "pureUpscale=${config.pureUpscaleOnly} content=${contentW}x${contentH}"
         )
-        if (showEnabledToast && !framegenEnabledToastShown) {
+        if (showEnabledToast && !config.pureUpscaleOnly && !framegenEnabledToastShown) {
             framegenEnabledToastShown = true
             runOnUiThread {
                 Toast.makeText(this, R.string.toast_framegen_stream_enabled, Toast.LENGTH_LONG).show()
@@ -3909,7 +3995,10 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
     }
 
     private fun applyFramegenConfig(config: FramegenRuntimeConfig) {
-        FramegenVulkanDriverManager.syncToNative(this, defaultPreferences())
+        val prefs = defaultPreferences()
+        FramegenVulkanDriverManager.syncToNative(this, prefs)
+        FramegenInterceptor.configureGlobalUpscaleEnabled(FramegenSettings.isGlobalUpscaleEnabled(prefs))
+        FramegenInterceptor.configurePureUpscaleOnly(config.pureUpscaleOnly)
         FramegenInterceptor.configureBackend(config.backendCode)
         FramegenInterceptor.configureMultiplierMode(config.multiplierModeCode)
         FramegenInterceptor.configureZeroPacer(config.zeroPacerEnabled)
@@ -3950,6 +4039,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             setFramegenLiveMode(enabled = false, multiplierMode = null)
             return
         }
+        val (contentW, contentH) = computeTargetContentSize(width, height)
         val config = FramegenRuntimePlanner.configForStream(
             prefs,
             width,
@@ -3958,8 +4048,14 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             framegenInputHdrEnabled,
             prefConfig.hdrMode,
             shouldUseFullRangeHdr(prefConfig.hdrMode),
-            maxDisplayRefreshRateFps()
+            maxDisplayRefreshRateFps(),
+            contentWidth = contentW,
+            contentHeight = contentH
         ) ?: run {
+            setFramegenLiveMode(enabled = false, multiplierMode = null)
+            return
+        }
+        if (config.pureUpscaleOnly && isMediaCodecDolbyVisionActive()) {
             setFramegenLiveMode(enabled = false, multiplierMode = null)
             return
         }
@@ -4041,7 +4137,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         val useZeroFg = FramegenSettings.isZeroFgBackend(prefs)
         val unavailableReason = resolveFramegenUnavailableReason(prefs)
         val activeMode = FramegenRuntimePlanner.activeMenuMode(
-            captureActive = framegenCapture != null || pyrowaveFramegenActive,
+            captureActive = (framegenCapture != null && !framegenPureUpscaleActive) || pyrowaveFramegenActive,
             multiplierMode = FramegenSettings.multiplierMode(prefs),
             useZeroFg = useZeroFg
         )
@@ -4096,6 +4192,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
 
     private fun completeLiveDisableTeardown(prefs: SharedPreferences, lateCompletion: Boolean) {
         framegenLiveDisabledInSession = true
+        framegenPureUpscaleActive = false
         prefs.edit().putBoolean(FramegenSettings.PREF_ENABLED, false).apply()
         val gen = framegenSurfaceGeneration.incrementAndGet()
         pendingFramegenSurfaceAction = null
@@ -4314,6 +4411,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
         // Case A: already active — hot-switch multiplier without recreating ImageReader/decoder.
         if (framegenCapture != null) {
             framegenLiveDisabledInSession = false
+            framegenPureUpscaleActive = false
             prefs.edit()
                 .putBoolean(FramegenSettings.PREF_ENABLED, true)
                 .putString(FramegenSettings.PREF_MULTIPLIER_MODE, targetMode)
@@ -4322,6 +4420,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
             val gen = framegenSurfaceGeneration.get()
             enqueueFramegenSurfaceTask {
                 if (framegenSurfaceGeneration.get() == gen) {
+                    FramegenInterceptor.configurePureUpscaleOnly(false)
                     FramegenInterceptor.configureMultiplierMode(modeCode)
                     FramegenInterceptor.configureZeroPacer(zeroPacerEnabled)
                     FramegenInterceptor.configureSwapchainPresentModes(
@@ -4906,7 +5005,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
     private fun enrichFramegenPerformanceInfo(performanceInfo: PerformanceInfo) =
         FramegenPerformanceEnricher.update(
             performanceInfo,
-            framegenActive = framegenCapture != null || pyrowaveFramegenActive,
+            framegenActive = (framegenCapture != null && !framegenPureUpscaleActive) || pyrowaveFramegenActive,
             baseFps = prefConfig.fps,
             outputFps = framegenAdaptiveController.activePresentationFps
                 .takeIf { it > 0 }

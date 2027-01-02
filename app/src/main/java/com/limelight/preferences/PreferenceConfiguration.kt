@@ -113,6 +113,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
     //自定义按键映射
     var enableCustomKeyMap = false
     var stylusMappingMode = StylusMappingMode.NATIVE
+    var showStylusModeInMenu = false
     // 小米焦点触控笔 Pro 侧滑手势映射
     var enableXiaomiStylusGestureMap = true
     var xiaomiStylusSlideUpVk = DEFAULT_XIAOMI_STYLUS_SLIDE_UP_VK
@@ -668,6 +669,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
         copy.hevcLowLatencyMode = this.hevcLowLatencyMode
         copy.enableCustomKeyMap = this.enableCustomKeyMap
         copy.stylusMappingMode = this.stylusMappingMode
+        copy.showStylusModeInMenu = this.showStylusModeInMenu
         copy.enableXiaomiStylusGestureMap = this.enableXiaomiStylusGestureMap
         copy.xiaomiStylusSlideUpVk = this.xiaomiStylusSlideUpVk
         copy.xiaomiStylusSlideDownVk = this.xiaomiStylusSlideDownVk
@@ -703,6 +705,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
         // ---- Private pref key constants ----
         // ---- Stylus mapping mode ----
         const val STYLUS_MAPPING_MODE_PREF_STRING = StylusMappingMode.PREF_KEY
+        const val SHOW_STYLUS_MODE_IN_MENU_PREF_STRING = "checkbox_show_stylus_mode_in_menu"
         // ---- Xiaomi Focus Pen Pro stylus gesture mapping ----
         const val XIAOMI_STYLUS_GESTURE_MAP_PREF_STRING = "checkbox_xiaomi_stylus_gesture_map"
         const val XIAOMI_STYLUS_SLIDE_UP_VK_PREF_STRING = "stylus_slide_up_vk"
@@ -1720,6 +1723,7 @@ class PreferenceConfiguration internal constructor(val supportsDesktopMouseMode:
             config.stylusMappingMode = StylusMappingMode.parse(
                 prefs.getString(STYLUS_MAPPING_MODE_PREF_STRING, StylusMappingMode.NATIVE.prefValue)
             )
+            config.showStylusModeInMenu = prefs.getBoolean(SHOW_STYLUS_MODE_IN_MENU_PREF_STRING, false)
             config.enableXiaomiStylusGestureMap = prefs.getBoolean(
                 XIAOMI_STYLUS_GESTURE_MAP_PREF_STRING,
                 DEFAULT_XIAOMI_STYLUS_GESTURE_MAP

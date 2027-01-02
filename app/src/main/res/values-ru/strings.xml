@@ -472,6 +472,8 @@
     <string name="summary_checkbox_touch_keyboard_auto_invoke">Показывать сенсорную клавиатуру ПК при выборе текстового поля (Sunshine с виртуальным сенсорным экраном).</string>
     <string name="title_checkbox_sync_touch_event_with_display">Касания в такт экрану</string>
     <string name="summary_checkbox_sync_touch_event_with_display">Отправлять касания пакетами с частотой экрана. Может повысить равномерность, но добавить задержку ввода.</string>
+    <string name="title_show_stylus_mode_in_menu">Показывать режим стилуса в меню потока</string>
+    <string name="summary_show_stylus_mode_in_menu">Показывать переключатель режима стилуса в меню возврата во время трансляции.</string>
     <string name="title_seekbar_long_press_flat_region">Радиус стабилизации удержания</string>
     <string name="summary_seekbar_long_press_flat_region">Пока палец внутри радиуса, передаётся начальная позиция. Это уменьшает дрожание при удержании по всему экрану. 0 — отключить.</string>
     <string name="suffix_seekbar_flat_region_pixels">пикс.</string>
